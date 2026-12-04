@@ -409,7 +409,7 @@ export async function processVerifiedWebhookEvent(
 
   return prisma.$transaction(async (tx) => {
     const inserted = await tx.$queryRaw<InsertedWebhookRow[]>`
-      INSERT INTO webhook_events (provider, provider_event_id, event_type, processing_status)
+      INSERT INTO hibi_webhook_events (provider, provider_event_id, event_type, processing_status)
       VALUES (${providerUpper}, ${event.providerEventId}, ${event.eventType}, 'PROCESSING')
       ON CONFLICT (provider, provider_event_id) DO NOTHING
       RETURNING id
@@ -482,7 +482,7 @@ export async function processVerifiedWebhookEvent(
 
           const lockedRows = await tx.$queryRaw<LockedQuotaRow[]>`
             SELECT tenant_id, plan_ai_remaining, addon_ai_remaining
-            FROM quota_balances
+            FROM hibi_quota_balances
             WHERE tenant_id = ${resolvedTenantId}::uuid
             FOR UPDATE
           `;

@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Hibi 資料庫凍結契約 DDL（PostgreSQL 16）
--- 契約版本：v1.0.0-frozen
+-- 契約版本：v1.0.1（全資料表統一加上 hibi_ 前綴）
 -- 最後更新：2026-12-04
 -- 上游基準：docs/SDD_SYSTEM.md §4、docs/SDD_SECURITY.md §2-§6、ADR.md
 -- 說明：本檔案為 Prisma Schema 與 Migration 之唯一資料庫結構事實來源（SSOT）。
@@ -22,7 +22,7 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- ----------------------------------------------------------------------------
--- 共用 Trigger 函式：Append-Only 不可竄改防護（供 quota_ledger、audit_logs 使用）
+-- 共用 Trigger 函式：Append-Only 不可竄改防護（供 hibi_quota_ledger、hibi_audit_logs 使用）
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION hibi_prevent_mutation()
 RETURNS TRIGGER AS $$
@@ -32,9 +32,9 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- ============================================================================
--- 1. tenants（租戶／商家主檔）
+-- 1. hibi_tenants（租戶／商家主檔）
 -- ============================================================================
-CREATE TABLE tenants (
+CREATE TABLE hibi_tenants (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     merchant_name               VARCHAR(60) NOT NULL,
     contact_handle              VARCHAR(100) NULL,
@@ -49,16 +49,16 @@ CREATE TABLE tenants (
     updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TRIGGER trg_tenants_updated_at
-    BEFORE UPDATE ON tenants
+CREATE TRIGGER trg_hibi_tenants_updated_at
+    BEFORE UPDATE ON hibi_tenants
     FOR EACH ROW EXECUTE FUNCTION hibi_set_updated_at();
 
 -- ============================================================================
--- 2. users（使用者帳號表）
+-- 2. hibi_users（使用者帳號表）
 -- ============================================================================
-CREATE TABLE users (
+CREATE TABLE hibi_users (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id                   UUID NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+    tenant_id                   UUID NULL REFERENCES hibi_tenants(id) ON DELETE RESTRICT,
     email                       VARCHAR(254) NOT NULL,
     password_hash               TEXT NOT NULL,
     role                        VARCHAR(24) NOT NULL CHECK (role IN ('MERCHANT_OWNER', 'MERCHANT_STAFF', 'SYS_ADMIN')),
@@ -69,43 +69,43 @@ CREATE TABLE users (
     is_suspended                BOOLEAN NOT NULL DEFAULT FALSE,
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT chk_users_email_lowercase CHECK (email = LOWER(email)),
-    CONSTRAINT chk_users_tenant_role CHECK (
+    CONSTRAINT chk_hibi_users_email_lowercase CHECK (email = LOWER(email)),
+    CONSTRAINT chk_hibi_users_tenant_role CHECK (
         (role = 'SYS_ADMIN') OR (tenant_id IS NOT NULL)
     )
 );
 
-CREATE UNIQUE INDEX idx_users_email ON users(email);
-CREATE INDEX idx_users_tenant ON users(tenant_id);
+CREATE UNIQUE INDEX idx_hibi_users_email ON hibi_users(email);
+CREATE INDEX idx_hibi_users_tenant ON hibi_users(tenant_id);
 
-CREATE TRIGGER trg_users_updated_at
-    BEFORE UPDATE ON users
+CREATE TRIGGER trg_hibi_users_updated_at
+    BEFORE UPDATE ON hibi_users
     FOR EACH ROW EXECUTE FUNCTION hibi_set_updated_at();
 
 -- ============================================================================
--- 3. refresh_tokens（Refresh Token Rotation 與重放偵測追蹤表）
+-- 3. hibi_refresh_tokens（Refresh Token Rotation 與重放偵測追蹤表）
 -- ============================================================================
-CREATE TABLE refresh_tokens (
+CREATE TABLE hibi_refresh_tokens (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id                     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id                     UUID NOT NULL REFERENCES hibi_users(id) ON DELETE CASCADE,
     family_id                   UUID NOT NULL,
     token_hash                  CHAR(64) NOT NULL,
     expires_at                  TIMESTAMPTZ NOT NULL,
     revoked_at                  TIMESTAMPTZ NULL,
-    replaced_by_id              UUID NULL REFERENCES refresh_tokens(id) ON DELETE SET NULL,
+    replaced_by_id              UUID NULL REFERENCES hibi_refresh_tokens(id) ON DELETE SET NULL,
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE UNIQUE INDEX idx_rt_hash ON refresh_tokens(token_hash);
-CREATE INDEX idx_rt_user_active ON refresh_tokens(user_id) WHERE revoked_at IS NULL;
-CREATE INDEX idx_rt_family ON refresh_tokens(family_id);
+CREATE UNIQUE INDEX idx_hibi_rt_hash ON hibi_refresh_tokens(token_hash);
+CREATE INDEX idx_hibi_rt_user_active ON hibi_refresh_tokens(user_id) WHERE revoked_at IS NULL;
+CREATE INDEX idx_hibi_rt_family ON hibi_refresh_tokens(family_id);
 
 -- ============================================================================
--- 4. campaigns（開團活動表）
+-- 4. hibi_campaigns（開團活動表）
 -- ============================================================================
-CREATE TABLE campaigns (
+CREATE TABLE hibi_campaigns (
     id                              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id                       UUID NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+    tenant_id                       UUID NOT NULL REFERENCES hibi_tenants(id) ON DELETE RESTRICT,
     slug                            VARCHAR(32) NOT NULL CHECK (slug ~ '^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$'),
     title                           VARCHAR(80) NOT NULL,
     description                     TEXT NULL CHECK (description IS NULL OR char_length(description) <= 2000),
@@ -119,20 +119,20 @@ CREATE TABLE campaigns (
     updated_at                      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE UNIQUE INDEX idx_campaigns_slug ON campaigns(slug);
-CREATE INDEX idx_campaigns_tenant_status ON campaigns(tenant_id, status, created_at DESC);
+CREATE UNIQUE INDEX idx_hibi_campaigns_slug ON hibi_campaigns(slug);
+CREATE INDEX idx_hibi_campaigns_tenant_status ON hibi_campaigns(tenant_id, status, created_at DESC);
 
-CREATE TRIGGER trg_campaigns_updated_at
-    BEFORE UPDATE ON campaigns
+CREATE TRIGGER trg_hibi_campaigns_updated_at
+    BEFORE UPDATE ON hibi_campaigns
     FOR EACH ROW EXECUTE FUNCTION hibi_set_updated_at();
 
 -- ============================================================================
--- 5. campaign_items（開團商品品項與原子庫存表）
+-- 5. hibi_campaign_items（開團商品品項與原子庫存表）
 -- ============================================================================
-CREATE TABLE campaign_items (
+CREATE TABLE hibi_campaign_items (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id                   UUID NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
-    campaign_id                 UUID NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    tenant_id                   UUID NOT NULL REFERENCES hibi_tenants(id) ON DELETE RESTRICT,
+    campaign_id                 UUID NOT NULL REFERENCES hibi_campaigns(id) ON DELETE CASCADE,
     name                        VARCHAR(60) NOT NULL,
     price_twd                   INTEGER NOT NULL CHECK (price_twd >= 1 AND price_twd <= 999999),
     variants_json               JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(variants_json) = 'array'),
@@ -141,23 +141,23 @@ CREATE TABLE campaign_items (
     sort_order                  SMALLINT NOT NULL DEFAULT 0,
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT chk_citems_stock_bounds CHECK (stock_limit IS NULL OR stock_used <= stock_limit)
+    CONSTRAINT chk_hibi_citems_stock_bounds CHECK (stock_limit IS NULL OR stock_used <= stock_limit)
 );
 
-CREATE INDEX idx_citems_campaign ON campaign_items(campaign_id, sort_order);
-CREATE INDEX idx_citems_tenant ON campaign_items(tenant_id, campaign_id);
+CREATE INDEX idx_hibi_citems_campaign ON hibi_campaign_items(campaign_id, sort_order);
+CREATE INDEX idx_hibi_citems_tenant ON hibi_campaign_items(tenant_id, campaign_id);
 
-CREATE TRIGGER trg_campaign_items_updated_at
-    BEFORE UPDATE ON campaign_items
+CREATE TRIGGER trg_hibi_campaign_items_updated_at
+    BEFORE UPDATE ON hibi_campaign_items
     FOR EACH ROW EXECUTE FUNCTION hibi_set_updated_at();
 
 -- ============================================================================
--- 6. orders（訂單主表 — 含高熵 Token 雜湊與 L3 買家 PII AES-256-GCM 欄位加密）
+-- 6. hibi_orders（訂單主表 — 含高熵 Token 雜湊與 L3 買家 PII AES-256-GCM 欄位加密）
 -- ============================================================================
-CREATE TABLE orders (
+CREATE TABLE hibi_orders (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id                   UUID NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
-    campaign_id                 UUID NOT NULL REFERENCES campaigns(id) ON DELETE RESTRICT,
+    tenant_id                   UUID NOT NULL REFERENCES hibi_tenants(id) ON DELETE RESTRICT,
+    campaign_id                 UUID NOT NULL REFERENCES hibi_campaigns(id) ON DELETE RESTRICT,
     order_number                VARCHAR(24) NOT NULL,
     order_token_hash            CHAR(64) NOT NULL,
     source                      VARCHAR(16) NOT NULL CHECK (source IN ('ORDER_LINK', 'LINE_AI_PARSE', 'MANUAL')),
@@ -174,46 +174,46 @@ CREATE TABLE orders (
     buyer_note                  VARCHAR(300) NULL,
     discrepancy_note            VARCHAR(300) NULL,
     reconciled_at               TIMESTAMPTZ NULL,
-    reconciled_by               UUID NULL REFERENCES users(id) ON DELETE SET NULL,
+    reconciled_by               UUID NULL REFERENCES hibi_users(id) ON DELETE SET NULL,
     pii_anonymized_at           TIMESTAMPTZ NULL,
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT chk_orders_total_calc CHECK (total_amount_twd = subtotal_twd + shipping_fee_twd)
+    CONSTRAINT chk_hibi_orders_total_calc CHECK (total_amount_twd = subtotal_twd + shipping_fee_twd)
 );
 
-CREATE UNIQUE INDEX idx_orders_token_hash ON orders(order_token_hash);
-CREATE UNIQUE INDEX idx_orders_tenant_num ON orders(tenant_id, order_number);
-CREATE INDEX idx_orders_campaign_status ON orders(tenant_id, campaign_id, status, created_at DESC);
-CREATE INDEX idx_orders_tenant_month ON orders(tenant_id, created_at);
+CREATE UNIQUE INDEX idx_hibi_orders_token_hash ON hibi_orders(order_token_hash);
+CREATE UNIQUE INDEX idx_hibi_orders_tenant_num ON hibi_orders(tenant_id, order_number);
+CREATE INDEX idx_hibi_orders_campaign_status ON hibi_orders(tenant_id, campaign_id, status, created_at DESC);
+CREATE INDEX idx_hibi_orders_tenant_month ON hibi_orders(tenant_id, created_at);
 
-CREATE TRIGGER trg_orders_updated_at
-    BEFORE UPDATE ON orders
+CREATE TRIGGER trg_hibi_orders_updated_at
+    BEFORE UPDATE ON hibi_orders
     FOR EACH ROW EXECUTE FUNCTION hibi_set_updated_at();
 
 -- ============================================================================
--- 7. order_items（訂單品項明細快照表）
+-- 7. hibi_order_items（訂單品項明細快照表）
 -- ============================================================================
-CREATE TABLE order_items (
+CREATE TABLE hibi_order_items (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    order_id                    UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-    campaign_item_id            UUID NOT NULL REFERENCES campaign_items(id) ON DELETE RESTRICT,
+    order_id                    UUID NOT NULL REFERENCES hibi_orders(id) ON DELETE CASCADE,
+    campaign_item_id            UUID NOT NULL REFERENCES hibi_campaign_items(id) ON DELETE RESTRICT,
     item_name_snapshot          VARCHAR(60) NOT NULL,
     variant                     VARCHAR(60) NULL,
     unit_price_twd              INTEGER NOT NULL CHECK (unit_price_twd > 0),
     quantity                    INTEGER NOT NULL CHECK (quantity >= 1 AND quantity <= 99),
     line_total_twd              INTEGER NOT NULL CHECK (line_total_twd > 0),
-    CONSTRAINT chk_oitems_line_total CHECK (line_total_twd = unit_price_twd * quantity)
+    CONSTRAINT chk_hibi_oitems_line_total CHECK (line_total_twd = unit_price_twd * quantity)
 );
 
-CREATE INDEX idx_oitems_order ON order_items(order_id);
+CREATE INDEX idx_hibi_oitems_order ON hibi_order_items(order_id);
 
 -- ============================================================================
--- 8. payment_reports（買家匯款末五碼回報表 — 嚴格禁止完整銀行帳號／信用卡號）
+-- 8. hibi_payment_reports（買家匯款末五碼回報表 — 嚴格禁止完整銀行帳號／信用卡號）
 -- ============================================================================
-CREATE TABLE payment_reports (
+CREATE TABLE hibi_payment_reports (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id                   UUID NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
-    order_id                    UUID NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+    tenant_id                   UUID NOT NULL REFERENCES hibi_tenants(id) ON DELETE RESTRICT,
+    order_id                    UUID NOT NULL UNIQUE REFERENCES hibi_orders(id) ON DELETE CASCADE,
     account_last5               CHAR(5) NOT NULL CHECK (account_last5 ~ '^[0-9]{5}$'),
     reported_amount_twd         INTEGER NOT NULL CHECK (reported_amount_twd > 0),
     transfer_date               DATE NOT NULL,
@@ -222,20 +222,20 @@ CREATE TABLE payment_reports (
     updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_payrep_tenant_last5 ON payment_reports(tenant_id, account_last5);
+CREATE INDEX idx_hibi_payrep_tenant_last5 ON hibi_payment_reports(tenant_id, account_last5);
 
-CREATE TRIGGER trg_payment_reports_updated_at
-    BEFORE UPDATE ON payment_reports
+CREATE TRIGGER trg_hibi_payment_reports_updated_at
+    BEFORE UPDATE ON hibi_payment_reports
     FOR EACH ROW EXECUTE FUNCTION hibi_set_updated_at();
 
 -- ============================================================================
--- 9. ai_generations（AI 文案／客服／喊單解析歷史與 Token 成本追蹤表）
+-- 9. hibi_ai_generations（AI 文案／客服／喊單解析歷史與 Token 成本追蹤表）
 -- ============================================================================
-CREATE TABLE ai_generations (
+CREATE TABLE hibi_ai_generations (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id                   UUID NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
-    user_id                     UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-    campaign_id                 UUID NULL REFERENCES campaigns(id) ON DELETE SET NULL,
+    tenant_id                   UUID NOT NULL REFERENCES hibi_tenants(id) ON DELETE RESTRICT,
+    user_id                     UUID NOT NULL REFERENCES hibi_users(id) ON DELETE RESTRICT,
+    campaign_id                 UUID NULL REFERENCES hibi_campaigns(id) ON DELETE SET NULL,
     feature_type                VARCHAR(24) NOT NULL CHECK (feature_type IN ('COPYWRITING', 'CS_REPLY', 'LINE_PARSE')),
     model_name                  VARCHAR(64) NOT NULL,
     status                      VARCHAR(16) NOT NULL CHECK (status IN ('SUCCESS', 'TIMEOUT', 'FAILED', 'SCHEMA_ERROR')),
@@ -248,15 +248,15 @@ CREATE TABLE ai_generations (
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_aigen_tenant_recent ON ai_generations(tenant_id, feature_type, created_at DESC);
-CREATE INDEX idx_aigen_cost_day ON ai_generations(created_at, tenant_id);
+CREATE INDEX idx_hibi_aigen_tenant_recent ON hibi_ai_generations(tenant_id, feature_type, created_at DESC);
+CREATE INDEX idx_hibi_aigen_cost_day ON hibi_ai_generations(created_at, tenant_id);
 
 -- ============================================================================
--- 10. subscriptions（租戶訂閱狀態與寬限期表）
+-- 10. hibi_subscriptions（租戶訂閱狀態與寬限期表）
 -- ============================================================================
-CREATE TABLE subscriptions (
+CREATE TABLE hibi_subscriptions (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id                   UUID NOT NULL UNIQUE REFERENCES tenants(id) ON DELETE RESTRICT,
+    tenant_id                   UUID NOT NULL UNIQUE REFERENCES hibi_tenants(id) ON DELETE RESTRICT,
     plan_tier                   VARCHAR(16) NOT NULL DEFAULT 'FREE' CHECK (plan_tier IN ('FREE', 'STARTER', 'PRO')),
     billing_cycle               VARCHAR(16) NOT NULL DEFAULT 'NONE' CHECK (billing_cycle IN ('NONE', 'MONTHLY', 'YEARLY', 'EARLY_BIRD')),
     status                      VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'PAST_DUE', 'CANCELLED')),
@@ -270,17 +270,17 @@ CREATE TABLE subscriptions (
     updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_subs_grace_due ON subscriptions(status, grace_period_ends_at) WHERE status = 'PAST_DUE';
+CREATE INDEX idx_hibi_subs_grace_due ON hibi_subscriptions(status, grace_period_ends_at) WHERE status = 'PAST_DUE';
 
-CREATE TRIGGER trg_subscriptions_updated_at
-    BEFORE UPDATE ON subscriptions
+CREATE TRIGGER trg_hibi_subscriptions_updated_at
+    BEFORE UPDATE ON hibi_subscriptions
     FOR EACH ROW EXECUTE FUNCTION hibi_set_updated_at();
 
 -- ============================================================================
--- 11. quota_balances（租戶即時配額餘額表 — 扣點交易行級鎖目標）
+-- 11. hibi_quota_balances（租戶即時配額餘額表 — 扣點交易行級鎖目標）
 -- ============================================================================
-CREATE TABLE quota_balances (
-    tenant_id                   UUID PRIMARY KEY REFERENCES tenants(id) ON DELETE RESTRICT,
+CREATE TABLE hibi_quota_balances (
+    tenant_id                   UUID PRIMARY KEY REFERENCES hibi_tenants(id) ON DELETE RESTRICT,
     plan_ai_limit               INTEGER NOT NULL DEFAULT 10 CHECK (plan_ai_limit >= 0),
     plan_ai_remaining           INTEGER NOT NULL DEFAULT 10 CHECK (plan_ai_remaining >= 0),
     addon_ai_remaining          INTEGER NOT NULL DEFAULT 0 CHECK (addon_ai_remaining >= 0),
@@ -290,16 +290,16 @@ CREATE TABLE quota_balances (
     updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TRIGGER trg_quota_balances_updated_at
-    BEFORE UPDATE ON quota_balances
+CREATE TRIGGER trg_hibi_quota_balances_updated_at
+    BEFORE UPDATE ON hibi_quota_balances
     FOR EACH ROW EXECUTE FUNCTION hibi_set_updated_at();
 
 -- ============================================================================
--- 12. quota_ledger（不可變點數與配額異動帳本 — Append-Only）
+-- 12. hibi_quota_ledger（不可變點數與配額異動帳本 — Append-Only）
 -- ============================================================================
-CREATE TABLE quota_ledger (
+CREATE TABLE hibi_quota_ledger (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id                   UUID NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+    tenant_id                   UUID NOT NULL REFERENCES hibi_tenants(id) ON DELETE RESTRICT,
     pool_type                   VARCHAR(16) NOT NULL CHECK (pool_type IN ('PLAN', 'ADDON')),
     entry_type                  VARCHAR(24) NOT NULL CHECK (
                                     entry_type IN ('SIGNUP_GRANT', 'PLAN_RESET', 'ADDON_PURCHASE', 'AI_CONSUME', 'ADMIN_ADJUST')
@@ -311,18 +311,18 @@ CREATE TABLE quota_ledger (
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_qledger_tenant_time ON quota_ledger(tenant_id, created_at DESC);
+CREATE INDEX idx_hibi_qledger_tenant_time ON hibi_quota_ledger(tenant_id, created_at DESC);
 
-CREATE TRIGGER trg_quota_ledger_immutable
-    BEFORE UPDATE OR DELETE ON quota_ledger
+CREATE TRIGGER trg_hibi_quota_ledger_immutable
+    BEFORE UPDATE OR DELETE ON hibi_quota_ledger
     FOR EACH ROW EXECUTE FUNCTION hibi_prevent_mutation();
 
 -- ============================================================================
--- 13. billing_transactions（金流收款與報稅收據表）
+-- 13. hibi_billing_transactions（金流收款與報稅收據表）
 -- ============================================================================
-CREATE TABLE billing_transactions (
+CREATE TABLE hibi_billing_transactions (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id                   UUID NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+    tenant_id                   UUID NOT NULL REFERENCES hibi_tenants(id) ON DELETE RESTRICT,
     receipt_number              VARCHAR(32) NOT NULL UNIQUE,
     item_type                   VARCHAR(24) NOT NULL CHECK (
                                     item_type IN (
@@ -340,14 +340,14 @@ CREATE TABLE billing_transactions (
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_btx_tenant_time ON billing_transactions(tenant_id, created_at DESC);
-CREATE INDEX idx_btx_paid_status ON billing_transactions(status, paid_at);
-CREATE INDEX idx_btx_early_bird ON billing_transactions(item_type, status) WHERE item_type = 'EARLY_BIRD_YEARLY';
+CREATE INDEX idx_hibi_btx_tenant_time ON hibi_billing_transactions(tenant_id, created_at DESC);
+CREATE INDEX idx_hibi_btx_paid_status ON hibi_billing_transactions(status, paid_at);
+CREATE INDEX idx_hibi_btx_early_bird ON hibi_billing_transactions(item_type, status) WHERE item_type = 'EARLY_BIRD_YEARLY';
 
 -- ============================================================================
--- 14. webhook_events（金流 Webhook 冪等去重表）
+-- 14. hibi_webhook_events（金流 Webhook 冪等去重表）
 -- ============================================================================
-CREATE TABLE webhook_events (
+CREATE TABLE hibi_webhook_events (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     provider                    VARCHAR(24) NOT NULL CHECK (provider IN ('STRIPE', 'ECPAY', 'NEWEBPAY')),
     provider_event_id           VARCHAR(128) NOT NULL,
@@ -357,12 +357,12 @@ CREATE TABLE webhook_events (
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE UNIQUE INDEX idx_webhook_dedup ON webhook_events(provider, provider_event_id);
+CREATE UNIQUE INDEX idx_hibi_webhook_dedup ON hibi_webhook_events(provider, provider_event_id);
 
 -- ============================================================================
--- 15. finops_config（全域 FinOps 熔斷配置單例表）
+-- 15. hibi_finops_config（全域 FinOps 熔斷配置單例表）
 -- ============================================================================
-CREATE TABLE finops_config (
+CREATE TABLE hibi_finops_config (
     id                          SMALLINT PRIMARY KEY CHECK (id = 1),
     kill_switch_mode            VARCHAR(16) NOT NULL DEFAULT 'NORMAL'
                                     CHECK (kill_switch_mode IN ('NORMAL', 'PAUSE_FREE', 'GLOBAL_PAUSE')),
@@ -371,24 +371,24 @@ CREATE TABLE finops_config (
     debt_target_twd             INTEGER NOT NULL DEFAULT 1000000 CHECK (debt_target_twd > 0),
     usd_to_twd_rate             NUMERIC(6, 2) NOT NULL DEFAULT 32.00 CHECK (usd_to_twd_rate > 0),
     early_bird_cap              INTEGER NOT NULL DEFAULT 30 CHECK (early_bird_cap >= 0),
-    updated_by                  UUID NULL REFERENCES users(id) ON DELETE SET NULL,
+    updated_by                  UUID NULL REFERENCES hibi_users(id) ON DELETE SET NULL,
     updated_reason              VARCHAR(200) NULL,
     updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT chk_finops_caps CHECK (daily_emergency_cap_usd >= daily_warn_cap_usd)
+    CONSTRAINT chk_hibi_finops_caps CHECK (daily_emergency_cap_usd >= daily_warn_cap_usd)
 );
 
-CREATE TRIGGER trg_finops_config_updated_at
-    BEFORE UPDATE ON finops_config
+CREATE TRIGGER trg_hibi_finops_config_updated_at
+    BEFORE UPDATE ON hibi_finops_config
     FOR EACH ROW EXECUTE FUNCTION hibi_set_updated_at();
 
 -- 預設單例初始化
-INSERT INTO finops_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+INSERT INTO hibi_finops_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 -- ============================================================================
--- 16. audit_logs（不可竄改系統與資安審計日誌表 — Append-Only）
+-- 16. hibi_audit_logs（不可竄改系統與資安審計日誌表 — Append-Only）
 --     嚴格對齊 docs/SDD_SECURITY.md §4.2，嚴禁寫入明文 PII 或 Token
 -- ============================================================================
-CREATE TABLE audit_logs (
+CREATE TABLE hibi_audit_logs (
     id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id                   UUID NULL,
     actor_user_id               UUID NULL,
@@ -405,10 +405,10 @@ CREATE TABLE audit_logs (
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_audit_time ON audit_logs(created_at DESC);
-CREATE INDEX idx_audit_action ON audit_logs(action, created_at DESC);
-CREATE INDEX idx_audit_tenant ON audit_logs(tenant_id, created_at DESC) WHERE tenant_id IS NOT NULL;
+CREATE INDEX idx_hibi_audit_time ON hibi_audit_logs(created_at DESC);
+CREATE INDEX idx_hibi_audit_action ON hibi_audit_logs(action, created_at DESC);
+CREATE INDEX idx_hibi_audit_tenant ON hibi_audit_logs(tenant_id, created_at DESC) WHERE tenant_id IS NOT NULL;
 
-CREATE TRIGGER trg_audit_logs_immutable
-    BEFORE UPDATE OR DELETE ON audit_logs
+CREATE TRIGGER trg_hibi_audit_logs_immutable
+    BEFORE UPDATE OR DELETE ON hibi_audit_logs
     FOR EACH ROW EXECUTE FUNCTION hibi_prevent_mutation();

@@ -117,7 +117,7 @@ export async function POST(
           for (const itemId of sortedItemIds) {
             const needed = qtyByItemId.get(itemId) ?? 0;
             const affected = await tx.$executeRaw`
-              UPDATE campaign_items
+              UPDATE hibi_campaign_items
               SET stock_used = stock_used + ${needed}, updated_at = NOW()
               WHERE id = ${itemId}::uuid
                 AND tenant_id = ${tenantId}::uuid

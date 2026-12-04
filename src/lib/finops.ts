@@ -459,7 +459,7 @@ export async function commitSuccessfulAiGenerationAndDeductQuota(
   const result = await prisma.$transaction(async (tx) => {
     const lockedRows = await tx.$queryRaw<LockedQuotaBalanceRow[]>`
       SELECT tenant_id, plan_ai_remaining, addon_ai_remaining
-      FROM quota_balances
+      FROM hibi_quota_balances
       WHERE tenant_id = ${params.tenantId}::uuid
       FOR UPDATE
     `;

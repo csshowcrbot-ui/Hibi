@@ -188,7 +188,7 @@ export async function POST(request: Request, context: RouteContext) {
           for (const itemId of sortedItemIds) {
             const needQty = qtyByItemId.get(itemId) ?? 0;
             const affected = await tx.$executeRaw`
-              UPDATE campaign_items
+              UPDATE hibi_campaign_items
               SET stock_used = stock_used + ${needQty}, updated_at = NOW()
               WHERE id = ${itemId}::uuid
                 AND campaign_id = ${campaign.id}::uuid

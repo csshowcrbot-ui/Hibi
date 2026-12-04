@@ -1,5 +1,5 @@
 // ============================================================================
-// Hibi 資料庫 Prisma Schema（100% 對齊 contracts/schema.sql v1.0.0-frozen）
+// Hibi 資料庫 Prisma Schema（100% 對齊 contracts/schema.sql v1.0.1，全資料表具 hibi_ 前綴）
 // 說明：全系統共 16 張核心資料表，強制多租戶隔離、零二清末五碼約束、
 //       買家 PII 欄位級加密（AES-256-GCM）與 Append-Only 帳本／審計防竄改。
 // ============================================================================
@@ -14,7 +14,7 @@ datasource db {
 }
 
 // ============================================================================
-// 1. tenants（租戶／商家主檔）
+// 1. hibi_tenants（租戶／商家主檔）
 // ============================================================================
 model Tenant {
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -41,16 +41,16 @@ model Tenant {
   quotaLedgers        QuotaLedger[]
   billingTransactions BillingTransaction[]
 
-  @@map("tenants")
+  @@map("hibi_tenants")
 }
 
 // ============================================================================
-// 2. users（使用者帳號表）
+// 2. hibi_users（使用者帳號表）
 // ============================================================================
 model User {
   id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId             String?   @map("tenant_id") @db.Uuid
-  email                String    @unique(map: "idx_users_email") @db.VarChar(254)
+  email                String    @unique(map: "idx_hibi_users_email") @db.VarChar(254)
   passwordHash         String    @map("password_hash") @db.Text
   role                 String    @db.VarChar(24)
   emailVerifiedAt      DateTime? @map("email_verified_at") @db.Timestamptz(6)
@@ -67,18 +67,18 @@ model User {
   aiGenerations        AiGeneration[]
   updatedFinopsConfigs FinopsConfig[] @relation("FinopsUpdatedBy")
 
-  @@index([tenantId], map: "idx_users_tenant")
-  @@map("users")
+  @@index([tenantId], map: "idx_hibi_users_tenant")
+  @@map("hibi_users")
 }
 
 // ============================================================================
-// 3. refresh_tokens（Refresh Token Rotation 與重放偵測追蹤表）
+// 3. hibi_refresh_tokens（Refresh Token Rotation 與重放偵測追蹤表）
 // ============================================================================
 model RefreshToken {
   id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId       String    @map("user_id") @db.Uuid
   familyId     String    @map("family_id") @db.Uuid
-  tokenHash    String    @unique(map: "idx_rt_hash") @map("token_hash") @db.Char(64)
+  tokenHash    String    @unique(map: "idx_hibi_rt_hash") @map("token_hash") @db.Char(64)
   expiresAt    DateTime  @map("expires_at") @db.Timestamptz(6)
   revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
   replacedById String?   @map("replaced_by_id") @db.Uuid
@@ -88,18 +88,18 @@ model RefreshToken {
   replacedBy RefreshToken?  @relation("RefreshTokenReplacement", fields: [replacedById], references: [id], onDelete: SetNull)
   replaces   RefreshToken[] @relation("RefreshTokenReplacement")
 
-  @@index([userId], map: "idx_rt_user_active")
-  @@index([familyId], map: "idx_rt_family")
-  @@map("refresh_tokens")
+  @@index([userId], map: "idx_hibi_rt_user_active")
+  @@index([familyId], map: "idx_hibi_rt_family")
+  @@map("hibi_refresh_tokens")
 }
 
 // ============================================================================
-// 4. campaigns（開團活動表）
+// 4. hibi_campaigns（開團活動表）
 // ============================================================================
 model Campaign {
   id                          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId                    String    @map("tenant_id") @db.Uuid
-  slug                        String    @unique(map: "idx_campaigns_slug") @db.VarChar(32)
+  slug                        String    @unique(map: "idx_hibi_campaigns_slug") @db.VarChar(32)
   title                       String    @db.VarChar(80)
   description                 String?   @db.Text
   status                      String    @default("OPEN") @db.VarChar(16)
@@ -116,12 +116,12 @@ model Campaign {
   orders        Order[]
   aiGenerations AiGeneration[]
 
-  @@index([tenantId, status, createdAt(sort: Desc)], map: "idx_campaigns_tenant_status")
-  @@map("campaigns")
+  @@index([tenantId, status, createdAt(sort: Desc)], map: "idx_hibi_campaigns_tenant_status")
+  @@map("hibi_campaigns")
 }
 
 // ============================================================================
-// 5. campaign_items（開團商品品項與原子庫存表）
+// 5. hibi_campaign_items（開團商品品項與原子庫存表）
 // ============================================================================
 model CampaignItem {
   id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -140,20 +140,20 @@ model CampaignItem {
   campaign   Campaign    @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   orderItems OrderItem[]
 
-  @@index([campaignId, sortOrder], map: "idx_citems_campaign")
-  @@index([tenantId, campaignId], map: "idx_citems_tenant")
-  @@map("campaign_items")
+  @@index([campaignId, sortOrder], map: "idx_hibi_citems_campaign")
+  @@index([tenantId, campaignId], map: "idx_hibi_citems_tenant")
+  @@map("hibi_campaign_items")
 }
 
 // ============================================================================
-// 6. orders（訂單主表 — 含高熵 Token 雜湊與 L3 買家 PII AES-256-GCM 欄位加密）
+// 6. hibi_orders（訂單主表 — 含高熵 Token 雜湊與 L3 買家 PII AES-256-GCM 欄位加密）
 // ============================================================================
 model Order {
   id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId         String    @map("tenant_id") @db.Uuid
   campaignId       String    @map("campaign_id") @db.Uuid
   orderNumber      String    @map("order_number") @db.VarChar(24)
-  orderTokenHash   String    @unique(map: "idx_orders_token_hash") @map("order_token_hash") @db.Char(64)
+  orderTokenHash   String    @unique(map: "idx_hibi_orders_token_hash") @map("order_token_hash") @db.Char(64)
   source           String    @db.VarChar(16)
   status           String    @default("PENDING_PAYMENT") @db.VarChar(20)
   subtotalTwd      Int       @map("subtotal_twd")
@@ -172,20 +172,20 @@ model Order {
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  campaign       Campaign       @relation(fields: [campaignId], references: [id], onDelete: Restrict)
-  reconciler     User?          @relation("OrderReconciledBy", fields: [reconciledBy], references: [id], onDelete: SetNull)
-  items          OrderItem[]
-  paymentReport  PaymentReport?
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  campaign      Campaign       @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  reconciler    User?          @relation("OrderReconciledBy", fields: [reconciledBy], references: [id], onDelete: SetNull)
+  items         OrderItem[]
+  paymentReport PaymentReport?
 
-  @@unique([tenantId, orderNumber], map: "idx_orders_tenant_num")
-  @@index([tenantId, campaignId, status, createdAt(sort: Desc)], map: "idx_orders_campaign_status")
-  @@index([tenantId, createdAt], map: "idx_orders_tenant_month")
-  @@map("orders")
+  @@unique([tenantId, orderNumber], map: "idx_hibi_orders_tenant_num")
+  @@index([tenantId, campaignId, status, createdAt(sort: Desc)], map: "idx_hibi_orders_campaign_status")
+  @@index([tenantId, createdAt], map: "idx_hibi_orders_tenant_month")
+  @@map("hibi_orders")
 }
 
 // ============================================================================
-// 7. order_items（訂單品項明細快照表）
+// 7. hibi_order_items（訂單品項明細快照表）
 // ============================================================================
 model OrderItem {
   id               String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -200,12 +200,12 @@ model OrderItem {
   order        Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
   campaignItem CampaignItem @relation(fields: [campaignItemId], references: [id], onDelete: Restrict)
 
-  @@index([orderId], map: "idx_oitems_order")
-  @@map("order_items")
+  @@index([orderId], map: "idx_hibi_oitems_order")
+  @@map("hibi_order_items")
 }
 
 // ============================================================================
-// 8. payment_reports（買家匯款末五碼回報表 — 嚴格禁止完整銀行帳號／信用卡號）
+// 8. hibi_payment_reports（買家匯款末五碼回報表 — 嚴格禁止完整銀行帳號／信用卡號）
 // ============================================================================
 model PaymentReport {
   id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -221,12 +221,12 @@ model PaymentReport {
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   order  Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
-  @@index([tenantId, accountLast5], map: "idx_payrep_tenant_last5")
-  @@map("payment_reports")
+  @@index([tenantId, accountLast5], map: "idx_hibi_payrep_tenant_last5")
+  @@map("hibi_payment_reports")
 }
 
 // ============================================================================
-// 9. ai_generations（AI 文案／客服／喊單解析歷史與 Token 成本追蹤表）
+// 9. hibi_ai_generations（AI 文案／客服／喊單解析歷史與 Token 成本追蹤表）
 // ============================================================================
 model AiGeneration {
   id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -248,13 +248,13 @@ model AiGeneration {
   user     User      @relation(fields: [userId], references: [id], onDelete: Restrict)
   campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
 
-  @@index([tenantId, featureType, createdAt(sort: Desc)], map: "idx_aigen_tenant_recent")
-  @@index([createdAt, tenantId], map: "idx_aigen_cost_day")
-  @@map("ai_generations")
+  @@index([tenantId, featureType, createdAt(sort: Desc)], map: "idx_hibi_aigen_tenant_recent")
+  @@index([createdAt, tenantId], map: "idx_hibi_aigen_cost_day")
+  @@map("hibi_ai_generations")
 }
 
 // ============================================================================
-// 10. subscriptions（租戶訂閱狀態與寬限期表）
+// 10. hibi_subscriptions（租戶訂閱狀態與寬限期表）
 // ============================================================================
 model Subscription {
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -273,12 +273,12 @@ model Subscription {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
-  @@index([status, gracePeriodEndsAt], map: "idx_subs_grace_due")
-  @@map("subscriptions")
+  @@index([status, gracePeriodEndsAt], map: "idx_hibi_subs_grace_due")
+  @@map("hibi_subscriptions")
 }
 
 // ============================================================================
-// 11. quota_balances（租戶即時配額餘額表 — 扣點交易行級鎖目標）
+// 11. hibi_quota_balances（租戶即時配額餘額表 — 扣點交易行級鎖目標）
 // ============================================================================
 model QuotaBalance {
   tenantId            String    @id @map("tenant_id") @db.Uuid
@@ -292,11 +292,11 @@ model QuotaBalance {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
-  @@map("quota_balances")
+  @@map("hibi_quota_balances")
 }
 
 // ============================================================================
-// 12. quota_ledger（不可變點數與配額異動帳本 — Append-Only）
+// 12. hibi_quota_ledger（不可變點數與配額異動帳本 — Append-Only）
 // ============================================================================
 model QuotaLedger {
   id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -311,12 +311,12 @@ model QuotaLedger {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
-  @@index([tenantId, createdAt(sort: Desc)], map: "idx_qledger_tenant_time")
-  @@map("quota_ledger")
+  @@index([tenantId, createdAt(sort: Desc)], map: "idx_hibi_qledger_tenant_time")
+  @@map("hibi_quota_ledger")
 }
 
 // ============================================================================
-// 13. billing_transactions（金流收款與報稅收據表）
+// 13. hibi_billing_transactions（金流收款與報稅收據表）
 // ============================================================================
 model BillingTransaction {
   id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -333,14 +333,14 @@ model BillingTransaction {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
-  @@index([tenantId, createdAt(sort: Desc)], map: "idx_btx_tenant_time")
-  @@index([status, paidAt], map: "idx_btx_paid_status")
-  @@index([itemType, status], map: "idx_btx_early_bird")
-  @@map("billing_transactions")
+  @@index([tenantId, createdAt(sort: Desc)], map: "idx_hibi_btx_tenant_time")
+  @@index([status, paidAt], map: "idx_hibi_btx_paid_status")
+  @@index([itemType, status], map: "idx_hibi_btx_early_bird")
+  @@map("hibi_billing_transactions")
 }
 
 // ============================================================================
-// 14. webhook_events（金流 Webhook 冪等去重表）
+// 14. hibi_webhook_events（金流 Webhook 冪等去重表）
 // ============================================================================
 model WebhookEvent {
   id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -351,12 +351,12 @@ model WebhookEvent {
   processedAt      DateTime? @map("processed_at") @db.Timestamptz(6)
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  @@unique([provider, providerEventId], map: "idx_webhook_dedup")
-  @@map("webhook_events")
+  @@unique([provider, providerEventId], map: "idx_hibi_webhook_dedup")
+  @@map("hibi_webhook_events")
 }
 
 // ============================================================================
-// 15. finops_config（全域 FinOps 熔斷配置單例表）
+// 15. hibi_finops_config（全域 FinOps 熔斷配置單例表）
 // ============================================================================
 model FinopsConfig {
   id                   Int      @id @db.SmallInt
@@ -372,11 +372,11 @@ model FinopsConfig {
 
   updater User? @relation("FinopsUpdatedBy", fields: [updatedBy], references: [id], onDelete: SetNull)
 
-  @@map("finops_config")
+  @@map("hibi_finops_config")
 }
 
 // ============================================================================
-// 16. audit_logs（不可竄改系統與資安審計日誌表 — Append-Only）
+// 16. hibi_audit_logs（不可竄改系統與資安審計日誌表 — Append-Only）
 // ============================================================================
 model AuditLog {
   id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -392,8 +392,8 @@ model AuditLog {
   detailsJson  Json     @default("{}") @map("details_json") @db.JsonB
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  @@index([createdAt(sort: Desc)], map: "idx_audit_time")
-  @@index([action, createdAt(sort: Desc)], map: "idx_audit_action")
-  @@index([tenantId, createdAt(sort: Desc)], map: "idx_audit_tenant")
-  @@map("audit_logs")
+  @@index([createdAt(sort: Desc)], map: "idx_hibi_audit_time")
+  @@index([action, createdAt(sort: Desc)], map: "idx_hibi_audit_action")
+  @@index([tenantId, createdAt(sort: Desc)], map: "idx_hibi_audit_tenant")
+  @@map("hibi_audit_logs")
 }
