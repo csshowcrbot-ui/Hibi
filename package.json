@@ -1,0 +1,40 @@
+{
+  "name": "hibi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hibi 日々商務助手 — 台灣微商與團購主專用免登入開團下單、AI 文案與末五碼智慧對帳 SaaS",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "prisma:generate": "prisma generate",
+    "prisma:validate": "prisma validate",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@node-rs/argon2": "^2.0.2",
+    "@prisma/client": "^6.6.0",
+    "@tailwindcss/postcss": "^4.1.0",
+    "jose": "^6.0.10",
+    "lucide-react": "^0.487.0",
+    "next": "^15.3.0",
+    "pino": "^9.6.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "stripe": "^18.0.0",
+    "tailwindcss": "^4.1.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "prisma": "^6.6.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

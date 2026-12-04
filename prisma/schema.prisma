@@ -1,0 +1,399 @@
+// ============================================================================
+// Hibi 資料庫 Prisma Schema（100% 對齊 contracts/schema.sql v1.0.0-frozen）
+// 說明：全系統共 16 張核心資料表，強制多租戶隔離、零二清末五碼約束、
+//       買家 PII 欄位級加密（AES-256-GCM）與 Append-Only 帳本／審計防竄改。
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// 1. tenants（租戶／商家主檔）
+// ============================================================================
+model Tenant {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  merchantName           String    @map("merchant_name") @db.VarChar(60)
+  contactHandle          String?   @map("contact_handle") @db.VarChar(100)
+  paymentInstructions    String?   @map("payment_instructions") @db.Text
+  defaultShippingFeeTwd  Int       @default(60) @map("default_shipping_fee_twd")
+  defaultFreeShippingTwd Int?      @map("default_free_shipping_twd")
+  hideBranding           Boolean   @default(false) @map("hide_branding")
+  aiThrottledUntil       DateTime? @map("ai_throttled_until") @db.Timestamptz(6)
+  referralSource         String?   @map("referral_source") @db.VarChar(100)
+  onboardingCompletedAt  DateTime? @map("onboarding_completed_at") @db.Timestamptz(6)
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  users               User[]
+  campaigns           Campaign[]
+  campaignItems       CampaignItem[]
+  orders              Order[]
+  paymentReports      PaymentReport[]
+  aiGenerations       AiGeneration[]
+  subscription        Subscription?
+  quotaBalance        QuotaBalance?
+  quotaLedgers        QuotaLedger[]
+  billingTransactions BillingTransaction[]
+
+  @@map("tenants")
+}
+
+// ============================================================================
+// 2. users（使用者帳號表）
+// ============================================================================
+model User {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId             String?   @map("tenant_id") @db.Uuid
+  email                String    @unique(map: "idx_users_email") @db.VarChar(254)
+  passwordHash         String    @map("password_hash") @db.Text
+  role                 String    @db.VarChar(24)
+  emailVerifiedAt      DateTime? @map("email_verified_at") @db.Timestamptz(6)
+  emailVerifyTokenHash String?   @map("email_verify_token_hash") @db.Char(64)
+  emailVerifyExpiresAt DateTime? @map("email_verify_expires_at") @db.Timestamptz(6)
+  acceptedTermsAt      DateTime  @map("accepted_terms_at") @db.Timestamptz(6)
+  isSuspended          Boolean   @default(false) @map("is_suspended")
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant               Tenant?        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  refreshTokens        RefreshToken[]
+  reconciledOrders     Order[]        @relation("OrderReconciledBy")
+  aiGenerations        AiGeneration[]
+  updatedFinopsConfigs FinopsConfig[] @relation("FinopsUpdatedBy")
+
+  @@index([tenantId], map: "idx_users_tenant")
+  @@map("users")
+}
+
+// ============================================================================
+// 3. refresh_tokens（Refresh Token Rotation 與重放偵測追蹤表）
+// ============================================================================
+model RefreshToken {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  familyId     String    @map("family_id") @db.Uuid
+  tokenHash    String    @unique(map: "idx_rt_hash") @map("token_hash") @db.Char(64)
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+  replacedById String?   @map("replaced_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBy RefreshToken?  @relation("RefreshTokenReplacement", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces   RefreshToken[] @relation("RefreshTokenReplacement")
+
+  @@index([userId], map: "idx_rt_user_active")
+  @@index([familyId], map: "idx_rt_family")
+  @@map("refresh_tokens")
+}
+
+// ============================================================================
+// 4. campaigns（開團活動表）
+// ============================================================================
+model Campaign {
+  id                          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId                    String    @map("tenant_id") @db.Uuid
+  slug                        String    @unique(map: "idx_campaigns_slug") @db.VarChar(32)
+  title                       String    @db.VarChar(80)
+  description                 String?   @db.Text
+  status                      String    @default("OPEN") @db.VarChar(16)
+  closesAt                    DateTime? @map("closes_at") @db.Timestamptz(6)
+  shippingFeeTwd              Int       @default(60) @map("shipping_fee_twd")
+  freeShippingThresholdTwd    Int?      @map("free_shipping_threshold_twd")
+  paymentInstructionsOverride String?   @map("payment_instructions_override") @db.Text
+  piiAnonymizedAt             DateTime? @map("pii_anonymized_at") @db.Timestamptz(6)
+  createdAt                   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  items         CampaignItem[]
+  orders        Order[]
+  aiGenerations AiGeneration[]
+
+  @@index([tenantId, status, createdAt(sort: Desc)], map: "idx_campaigns_tenant_status")
+  @@map("campaigns")
+}
+
+// ============================================================================
+// 5. campaign_items（開團商品品項與原子庫存表）
+// ============================================================================
+model CampaignItem {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  campaignId   String   @map("campaign_id") @db.Uuid
+  name         String   @db.VarChar(60)
+  priceTwd     Int      @map("price_twd")
+  variantsJson Json     @default("[]") @map("variants_json") @db.JsonB
+  stockLimit   Int?     @map("stock_limit")
+  stockUsed    Int      @default(0) @map("stock_used")
+  sortOrder    Int      @default(0) @map("sort_order") @db.SmallInt
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  campaign   Campaign    @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  orderItems OrderItem[]
+
+  @@index([campaignId, sortOrder], map: "idx_citems_campaign")
+  @@index([tenantId, campaignId], map: "idx_citems_tenant")
+  @@map("campaign_items")
+}
+
+// ============================================================================
+// 6. orders（訂單主表 — 含高熵 Token 雜湊與 L3 買家 PII AES-256-GCM 欄位加密）
+// ============================================================================
+model Order {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  campaignId       String    @map("campaign_id") @db.Uuid
+  orderNumber      String    @map("order_number") @db.VarChar(24)
+  orderTokenHash   String    @unique(map: "idx_orders_token_hash") @map("order_token_hash") @db.Char(64)
+  source           String    @db.VarChar(16)
+  status           String    @default("PENDING_PAYMENT") @db.VarChar(20)
+  subtotalTwd      Int       @map("subtotal_twd")
+  shippingFeeTwd   Int       @map("shipping_fee_twd")
+  totalAmountTwd   Int       @map("total_amount_twd")
+  buyerNickname    String    @map("buyer_nickname") @db.VarChar(40)
+  buyerNameEnc     String?   @map("buyer_name_enc") @db.Text
+  buyerPhoneEnc    String?   @map("buyer_phone_enc") @db.Text
+  buyerPhoneMasked String?   @map("buyer_phone_masked") @db.VarChar(16)
+  deliveryInfoEnc  String?   @map("delivery_info_enc") @db.Text
+  buyerNote        String?   @map("buyer_note") @db.VarChar(300)
+  discrepancyNote  String?   @map("discrepancy_note") @db.VarChar(300)
+  reconciledAt     DateTime? @map("reconciled_at") @db.Timestamptz(6)
+  reconciledBy     String?   @map("reconciled_by") @db.Uuid
+  piiAnonymizedAt  DateTime? @map("pii_anonymized_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  campaign       Campaign       @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  reconciler     User?          @relation("OrderReconciledBy", fields: [reconciledBy], references: [id], onDelete: SetNull)
+  items          OrderItem[]
+  paymentReport  PaymentReport?
+
+  @@unique([tenantId, orderNumber], map: "idx_orders_tenant_num")
+  @@index([tenantId, campaignId, status, createdAt(sort: Desc)], map: "idx_orders_campaign_status")
+  @@index([tenantId, createdAt], map: "idx_orders_tenant_month")
+  @@map("orders")
+}
+
+// ============================================================================
+// 7. order_items（訂單品項明細快照表）
+// ============================================================================
+model OrderItem {
+  id               String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId          String  @map("order_id") @db.Uuid
+  campaignItemId   String  @map("campaign_item_id") @db.Uuid
+  itemNameSnapshot String  @map("item_name_snapshot") @db.VarChar(60)
+  variant          String? @db.VarChar(60)
+  unitPriceTwd     Int     @map("unit_price_twd")
+  quantity         Int
+  lineTotalTwd     Int     @map("line_total_twd")
+
+  order        Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  campaignItem CampaignItem @relation(fields: [campaignItemId], references: [id], onDelete: Restrict)
+
+  @@index([orderId], map: "idx_oitems_order")
+  @@map("order_items")
+}
+
+// ============================================================================
+// 8. payment_reports（買家匯款末五碼回報表 — 嚴格禁止完整銀行帳號／信用卡號）
+// ============================================================================
+model PaymentReport {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  orderId           String   @unique @map("order_id") @db.Uuid
+  accountLast5      String   @map("account_last5") @db.Char(5)
+  reportedAmountTwd Int      @map("reported_amount_twd")
+  transferDate      DateTime @map("transfer_date") @db.Date
+  revisionCount     Int      @default(0) @map("revision_count") @db.SmallInt
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, accountLast5], map: "idx_payrep_tenant_last5")
+  @@map("payment_reports")
+}
+
+// ============================================================================
+// 9. ai_generations（AI 文案／客服／喊單解析歷史與 Token 成本追蹤表）
+// ============================================================================
+model AiGeneration {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  campaignId       String?  @map("campaign_id") @db.Uuid
+  featureType      String   @map("feature_type") @db.VarChar(24)
+  modelName        String   @map("model_name") @db.VarChar(64)
+  status           String   @db.VarChar(16)
+  inputSummary     String   @map("input_summary") @db.VarChar(200)
+  outputJson       Json?    @map("output_json") @db.JsonB
+  promptTokens     Int      @default(0) @map("prompt_tokens")
+  completionTokens Int      @default(0) @map("completion_tokens")
+  estimatedCostUsd Decimal  @default(0) @map("estimated_cost_usd") @db.Decimal(10, 6)
+  latencyMs        Int      @default(0) @map("latency_ms")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user     User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, featureType, createdAt(sort: Desc)], map: "idx_aigen_tenant_recent")
+  @@index([createdAt, tenantId], map: "idx_aigen_cost_day")
+  @@map("ai_generations")
+}
+
+// ============================================================================
+// 10. subscriptions（租戶訂閱狀態與寬限期表）
+// ============================================================================
+model Subscription {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId               String    @unique @map("tenant_id") @db.Uuid
+  planTier               String    @default("FREE") @map("plan_tier") @db.VarChar(16)
+  billingCycle           String    @default("NONE") @map("billing_cycle") @db.VarChar(16)
+  status                 String    @default("ACTIVE") @db.VarChar(16)
+  provider               String?   @db.VarChar(24)
+  providerCustomerId     String?   @map("provider_customer_id") @db.VarChar(128)
+  providerSubscriptionId String?   @unique @map("provider_subscription_id") @db.VarChar(128)
+  currentPeriodStart     DateTime? @map("current_period_start") @db.Timestamptz(6)
+  currentPeriodEnd       DateTime? @map("current_period_end") @db.Timestamptz(6)
+  gracePeriodEndsAt      DateTime? @map("grace_period_ends_at") @db.Timestamptz(6)
+  cancelAtPeriodEnd      Boolean   @default(false) @map("cancel_at_period_end")
+  updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([status, gracePeriodEndsAt], map: "idx_subs_grace_due")
+  @@map("subscriptions")
+}
+
+// ============================================================================
+// 11. quota_balances（租戶即時配額餘額表 — 扣點交易行級鎖目標）
+// ============================================================================
+model QuotaBalance {
+  tenantId            String    @id @map("tenant_id") @db.Uuid
+  planAiLimit         Int       @default(10) @map("plan_ai_limit")
+  planAiRemaining     Int       @default(10) @map("plan_ai_remaining")
+  addonAiRemaining    Int       @default(0) @map("addon_ai_remaining")
+  activeCampaignLimit Int       @default(1) @map("active_campaign_limit")
+  monthlyOrderLimit   Int       @default(30) @map("monthly_order_limit")
+  periodResetAt       DateTime? @map("period_reset_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@map("quota_balances")
+}
+
+// ============================================================================
+// 12. quota_ledger（不可變點數與配額異動帳本 — Append-Only）
+// ============================================================================
+model QuotaLedger {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  poolType       String   @map("pool_type") @db.VarChar(16)
+  entryType      String   @map("entry_type") @db.VarChar(24)
+  delta          Int
+  balanceAfter   Int      @map("balance_after")
+  refId          String?  @map("ref_id") @db.Uuid
+  idempotencyKey String?  @unique @map("idempotency_key") @db.VarChar(128)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, createdAt(sort: Desc)], map: "idx_qledger_tenant_time")
+  @@map("quota_ledger")
+}
+
+// ============================================================================
+// 13. billing_transactions（金流收款與報稅收據表）
+// ============================================================================
+model BillingTransaction {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  receiptNumber String    @unique @map("receipt_number") @db.VarChar(32)
+  itemType      String    @map("item_type") @db.VarChar(24)
+  amountTwd     Int       @map("amount_twd")
+  feeTwd        Int       @default(0) @map("fee_twd")
+  status        String    @db.VarChar(16)
+  provider      String    @db.VarChar(24)
+  providerTxId  String?   @unique @map("provider_tx_id") @db.VarChar(128)
+  paidAt        DateTime? @map("paid_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, createdAt(sort: Desc)], map: "idx_btx_tenant_time")
+  @@index([status, paidAt], map: "idx_btx_paid_status")
+  @@index([itemType, status], map: "idx_btx_early_bird")
+  @@map("billing_transactions")
+}
+
+// ============================================================================
+// 14. webhook_events（金流 Webhook 冪等去重表）
+// ============================================================================
+model WebhookEvent {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider         String    @db.VarChar(24)
+  providerEventId  String    @map("provider_event_id") @db.VarChar(128)
+  eventType        String    @map("event_type") @db.VarChar(64)
+  processingStatus String    @map("processing_status") @db.VarChar(16)
+  processedAt      DateTime? @map("processed_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([provider, providerEventId], map: "idx_webhook_dedup")
+  @@map("webhook_events")
+}
+
+// ============================================================================
+// 15. finops_config（全域 FinOps 熔斷配置單例表）
+// ============================================================================
+model FinopsConfig {
+  id                   Int      @id @db.SmallInt
+  killSwitchMode       String   @default("NORMAL") @map("kill_switch_mode") @db.VarChar(16)
+  dailyWarnCapUsd      Decimal  @default(5.00) @map("daily_warn_cap_usd") @db.Decimal(8, 2)
+  dailyEmergencyCapUsd Decimal  @default(15.00) @map("daily_emergency_cap_usd") @db.Decimal(8, 2)
+  debtTargetTwd        Int      @default(1000000) @map("debt_target_twd")
+  usdToTwdRate         Decimal  @default(32.00) @map("usd_to_twd_rate") @db.Decimal(6, 2)
+  earlyBirdCap         Int      @default(30) @map("early_bird_cap")
+  updatedBy            String?  @map("updated_by") @db.Uuid
+  updatedReason        String?  @map("updated_reason") @db.VarChar(200)
+  updatedAt            DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  updater User? @relation("FinopsUpdatedBy", fields: [updatedBy], references: [id], onDelete: SetNull)
+
+  @@map("finops_config")
+}
+
+// ============================================================================
+// 16. audit_logs（不可竄改系統與資安審計日誌表 — Append-Only）
+// ============================================================================
+model AuditLog {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String?  @map("tenant_id") @db.Uuid
+  actorUserId  String?  @map("actor_user_id") @db.Uuid
+  actorRole    String   @map("actor_role") @db.VarChar(24)
+  severity     String   @db.VarChar(16)
+  action       String   @db.VarChar(64)
+  status       String   @db.VarChar(16)
+  resourceType String   @map("resource_type") @db.VarChar(32)
+  resourceId   String?  @map("resource_id") @db.VarChar(64)
+  contextJson  Json     @map("context_json") @db.JsonB
+  detailsJson  Json     @default("{}") @map("details_json") @db.JsonB
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([createdAt(sort: Desc)], map: "idx_audit_time")
+  @@index([action, createdAt(sort: Desc)], map: "idx_audit_action")
+  @@index([tenantId, createdAt(sort: Desc)], map: "idx_audit_tenant")
+  @@map("audit_logs")
+}
