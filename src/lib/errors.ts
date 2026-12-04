@@ -215,8 +215,17 @@ export function jsonError(
     return NextResponse.json(body, { status: 400, headers });
   }
 
-  // 未預期例外：僅寫入內部日誌，對外一律回傳安全通用訊息
-  reqLogger.error({ err: error }, '處理請求時發生未預期例外');
+  // 未預期例外：僅寫入內部日誌（含遮罩後之錯誤摘要以便平台純文字日誌排查），對外一律回傳安全通用訊息
+  const errName = error instanceof Error ? error.name : typeof error;
+  const rawErrMsg = error instanceof Error ? error.message : String(error);
+  const safeErrSummary = rawErrMsg
+    .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://[REDACTED]')
+    .replace(/\s+/g, ' ')
+    .slice(0, 300);
+  reqLogger.error(
+    { err: error },
+    `處理請求時發生未預期例外 [${errName}]: ${safeErrSummary}`,
+  );
   const body: ApiErrorResponse = {
     error: {
       code: 'INTERNAL_SERVER_ERROR',
