@@ -1,0 +1,38 @@
+# 相依套件
+node_modules/
+.pnp
+.pnp.*
+
+# Next.js 建置產物
+.next/
+out/
+build/
+
+# 環境變數檔案（嚴禁提交真實機密）
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+.env.production
+
+# 測試覆蓋率與報告
+coverage/
+playwright-report/
+test-results/
+
+# 日誌檔案
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# TypeScript 暫存
+*.tsbuildinfo
+next-env.d.ts
+
+# 作業系統與編輯器暫存檔
+.DS_Store
+Thumbs.db
+*.pem

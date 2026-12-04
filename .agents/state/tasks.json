@@ -1,0 +1,677 @@
+{
+  "project": {
+    "name": "Hibi",
+    "description": "微型電商與社群團購主 AI 每日營運與自動對帳變現平台（Micro-Commerce AI Ops SaaS）",
+    "financial_goal_twd": 1000000,
+    "language": "zh-TW"
+  },
+  "phase": "IMPLEMENTING",
+  "status": "IMPLEMENTING",
+  "next_phase_after_implementing": "VERIFYING",
+  "contracts_frozen": true,
+  "contracts_version": "v1.0.0-frozen",
+  "contracts_verification": {
+    "verified_by": "spec-verifier",
+    "verified_at": "2026-12-04T15:06:55+08:00",
+    "result": "PASSED",
+    "frozen_artifacts": [
+      "ADR.md",
+      "contracts/README.md",
+      "contracts/schema.sql",
+      "contracts/openapi.yaml",
+      "contracts/types/api.ts"
+    ]
+  },
+  "human_spec_gate": {
+    "required": true,
+    "approved": true,
+    "approved_at": "2026-12-04T14:57:10+08:00",
+    "notes": "人類開發者已於 2026-12-04T14:57:10+08:00 正式核准四份規格文件，且 ADR.md 與 contracts/（v1.0.0-frozen）已於 2026-12-04T15:06:55+08:00 通過 spec-verifier 交叉驗證並凍結，正式進入 READY_FOR_DEV 階段。"
+  },
+  "spec_verification": {
+    "verified_by": "spec-verifier",
+    "verified_at": "2026-12-04T14:46:05+08:00",
+    "result": "PASSED",
+    "designing_alignment_notes": [
+      "契約凍結時統一 SDD_UI P04 之 reportedAmount 與 SDD_SYSTEM §5.5 之 reportedAmountTwd 欄位命名",
+      "契約凍結時統一 FinOps throttle 端點是否同步攜帶 confirmKeyword 欄位"
+    ]
+  },
+  "governance": {
+    "max_retries": 3,
+    "allowed_lifecycle": [
+      "SPEC_DRAFTING",
+      "AWAITING_SPEC_APPROVAL",
+      "DRAFT",
+      "DESIGNING",
+      "READY_FOR_DEV",
+      "IMPLEMENTING",
+      "VERIFYING",
+      "REVIEWING",
+      "DONE"
+    ]
+  },
+  "updated_at": "2026-12-04T15:19:40+08:00",
+  "updated_by": "pm",
+  "tasks": [
+    {
+      "id": "TASK-001",
+      "code": "PRD",
+      "title": "撰寫 Hibi 產品需求規格書（PRD.md）",
+      "phase": "SPEC_DRAFTING",
+      "target_agent": "PM",
+      "status": "DONE",
+      "dependencies": [],
+      "input_context": [
+        "AGENTS.md",
+        ".agents/roles/pm.md",
+        "docs/SDD_SECURITY.md"
+      ],
+      "output_artifacts": [
+        "PRD.md"
+      ],
+      "acceptance_criteria": [
+        "完整定義 Hibi 商業模式、單位經濟模型（Unit Economics）、定價策略、零預算獲客管道與 30/90/180/365 天百萬償債里程碑",
+        "明確區分 MVP（P0）與 P1/P2 及 Non-Goals（含絕不做非法二清代收貨款）",
+        "詳述關鍵使用者旅程（User Flows）、商業變現閉環、非功能性需求（效能、資安、合規、FinOps 硬性成本熔斷）與風險應對策略",
+        "檔案須為標準純文字 UTF-8 Markdown 格式且全程使用繁體中文"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": "2026-12-04T14:25:16+08:00"
+    },
+    {
+      "id": "TASK-002",
+      "code": "SDD_UI",
+      "title": "起草 UI/UX 介面與互動設計規格書（docs/SDD_UI.md）",
+      "phase": "SPEC_DRAFTING",
+      "target_agent": "UI/UX Designer",
+      "status": "DONE",
+      "dependencies": [
+        "TASK-001"
+      ],
+      "input_context": [
+        "AGENTS.md",
+        "PRD.md"
+      ],
+      "output_artifacts": [
+        "docs/SDD_UI.md"
+      ],
+      "acceptance_criteria": [
+        "涵蓋所有 P0 模組畫面：認證頁、商家儀表板、AI 文案與客服工作室、開團建立與管理頁、AI 喊單解析與智慧對帳台、訂閱與配額頁、SYS_ADMIN 償債與毛利監控台，以及買家免登入公開下單與匯款回報頁（含 LINE 內建瀏覽器 RWD 適配與 PLG Powered by Hibi 標籤）",
+        "為每個核心畫面與元件完整定義四種互動狀態：Normal / Empty / Loading / Error",
+        "明確標示免費轉付費 Paywall 觸發點、AI 解析人工覆核防呆介面、及非二清法律免責聲明顯示位置",
+        "檔案須為標準純文字 UTF-8 Markdown 格式且全程使用繁體中文"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": "2026-12-04T14:43:05+08:00"
+    },
+    {
+      "id": "TASK-003",
+      "code": "SDD_SYSTEM",
+      "title": "起草系統架構、資料庫與 API 規格書（docs/SDD_SYSTEM.md）",
+      "phase": "SPEC_DRAFTING",
+      "target_agent": "Architect",
+      "status": "DONE",
+      "dependencies": [
+        "TASK-001"
+      ],
+      "input_context": [
+        "AGENTS.md",
+        "PRD.md",
+        "docs/SDD_SECURITY.md"
+      ],
+      "output_artifacts": [
+        "docs/SDD_SYSTEM.md"
+      ],
+      "acceptance_criteria": [
+        "定義極低啟動成本（Free Tier 優先、初期月費近乎零）之全端系統架構與技術選型",
+        "設計完整多租戶關聯式資料庫 Schema（含商家、開團活動、商品規格、訂單、匯款回報末五碼、AI 使用紀錄、訂閱與配額、FinOps 日預算監控）",
+        "定義完整 RESTful API 規格、Payment Adapter 抽象層與金流 Webhook 冪等性機制",
+        "詳述 AI 推論呼叫管線（Prompt 隔離、JSON Schema 驗證、失敗不扣配額）與三層 FinOps 成本熔斷開關（Request / User / Global Kill-Switch）",
+        "檔案須為標準純文字 UTF-8 Markdown 格式且全程使用繁體中文"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": "2026-12-04T14:43:05+08:00"
+    },
+    {
+      "id": "TASK-004",
+      "code": "SDD_SECURITY",
+      "title": "補齊與對齊 Hibi 專案資安與合規規格書（docs/SDD_SECURITY.md）",
+      "phase": "SPEC_DRAFTING",
+      "target_agent": "Reviewer",
+      "status": "DONE",
+      "dependencies": [
+        "TASK-001"
+      ],
+      "input_context": [
+        "AGENTS.md",
+        "PRD.md",
+        "docs/SDD_SECURITY.md"
+      ],
+      "output_artifacts": [
+        "docs/SDD_SECURITY.md"
+      ],
+      "acceptance_criteria": [
+        "保留並承接既有資安基線（JWT 15m / Refresh Token 7d RTR、Argon2id/bcrypt、防暴力破解、RBAC/ABAC、防 IDOR 與審計日誌）",
+        "將既有角色模型對齊 Hibi 業務角色（SYS_ADMIN / MERCHANT_OWNER / MERCHANT_STAFF / AUDITOR）與多租戶 Tenant Isolation 強制驗證規則",
+        "增補 Hibi 專屬資安控制項：公開下單與查詢頁高熵隨機 Token 防列舉、買家個資（PII）最小化與嚴禁存完整銀行帳號（僅存末五碼）、金流 Webhook 簽章驗證與防重放、AI Prompt Injection 防護與濫用限流規則",
+        "檔案須轉為標準純文字 UTF-8 Markdown 格式且全程使用繁體中文"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": "2026-12-04T14:43:05+08:00"
+    },
+    {
+      "id": "TASK-005",
+      "code": "ADR_AND_CONTRACTS",
+      "title": "撰寫架構決策紀錄（ADR.md）並凍結 API 與資料庫契約（contracts/）",
+      "phase": "DESIGNING",
+      "target_agent": "sys-architect",
+      "status": "DONE",
+      "dependencies": [
+        "TASK-001",
+        "TASK-002",
+        "TASK-003",
+        "TASK-004"
+      ],
+      "input_context": [
+        "AGENTS.md",
+        "PRD.md",
+        "docs/SDD_UI.md",
+        "docs/SDD_SYSTEM.md",
+        "docs/SDD_SECURITY.md"
+      ],
+      "output_artifacts": [
+        "ADR.md",
+        "contracts/README.md",
+        "contracts/schema.sql",
+        "contracts/openapi.yaml",
+        "contracts/types/api.ts"
+      ],
+      "acceptance_criteria": [
+        "ADR.md 完整記錄 ADR-001 至 ADR-005，並明確定案 #11 之 reportedAmount/reportedAmountTwd 與 throttle/kill-switch 之 confirmKeyword 統一規格",
+        "contracts/schema.sql 涵蓋 16 張資料表 DDL、主外鍵、bank_last5 五碼 CHECK 約束、多租戶 tenant_id 索引與不可變帳本設計，語法合法",
+        "contracts/openapi.yaml 涵蓋 Group A–H 共 30 支端點、Security Schemes、Request/Response Schema 與全域錯誤碼，YAML 語法合法",
+        "contracts/types/api.ts 採用強型別 TypeScript（嚴禁 any），與 openapi.yaml 及 schema.sql 100% 一致"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": "2026-12-04T15:04:35+08:00"
+    },
+    {
+      "id": "TASK-006",
+      "code": "CONTRACTS_VERIFY",
+      "title": "交叉驗證 ADR.md 與 contracts/ 契約一致性與語法合法性",
+      "phase": "DESIGNING",
+      "target_agent": "spec-verifier",
+      "status": "DONE",
+      "dependencies": [
+        "TASK-005"
+      ],
+      "input_context": [
+        "AGENTS.md",
+        "PRD.md",
+        "docs/SDD_UI.md",
+        "docs/SDD_SYSTEM.md",
+        "docs/SDD_SECURITY.md",
+        "ADR.md",
+        "contracts/README.md",
+        "contracts/schema.sql",
+        "contracts/openapi.yaml",
+        "contracts/types/api.ts"
+      ],
+      "output_artifacts": [],
+      "acceptance_criteria": [
+        "驗證 ADR.md 與 contracts/ 所有檔案皆為純文字 UTF-8 且語法無誤（SQL / YAML / TypeScript）",
+        "確認所有 API 端點、DTO 欄位、角色名稱、錯誤碼與資安規則和四份規格書及 AGENTS.md 100% 一致",
+        "驗證通過後通知 PM 凍結契約並將開發任務轉為 READY_FOR_DEV"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": "2026-12-04T15:06:55+08:00"
+    },
+    {
+      "id": "TASK-101",
+      "code": "BE_CORE_SCAFFOLD",
+      "title": "建置 Next.js 15 專案骨架、Prisma Schema 與核心資安共用層",
+      "phase": "IMPLEMENTING",
+      "target_agent": "Backend Coder",
+      "assigned_to": "be-core",
+      "status": "IMPLEMENTING",
+      "dependencies": [
+        "TASK-006"
+      ],
+      "input_context": [
+        "AGENTS.md",
+        "ADR.md",
+        "contracts/schema.sql",
+        "contracts/types/api.ts",
+        "docs/SDD_SECURITY.md"
+      ],
+      "output_artifacts": [
+        "prisma/schema.prisma",
+        "src/lib/crypto.ts",
+        "src/lib/logger.ts"
+      ],
+      "acceptance_criteria": [
+        "初始化 Next.js 15 + TypeScript + Prisma 專案設定並嚴格對齊 contracts/schema.sql",
+        "實作 AES-256-GCM 欄位級 PII 加密（含 AAD）、高熵 orderToken（≥144-bit + SHA-256）與 Pino 零 PII Redaction 日誌工具",
+        "嚴格遵循零硬編碼機密規範（僅由環境變數讀取）"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-102",
+      "code": "BE_AUTH_TENANT",
+      "title": "實作認證授權與多租戶商家設定模組（Group A & B API）",
+      "phase": "IMPLEMENTING",
+      "target_agent": "Backend Coder",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-101"
+      ],
+      "input_context": [
+        "contracts/openapi.yaml",
+        "contracts/types/api.ts",
+        "docs/SDD_SYSTEM.md",
+        "docs/SDD_SECURITY.md"
+      ],
+      "output_artifacts": [
+        "src/modules/auth/",
+        "src/app/api/v1/auth/",
+        "src/app/api/v1/merchant/"
+      ],
+      "acceptance_criteria": [
+        "實作 Argon2id 雜湊、密碼強度檢查（≥12 碼）、15 分鐘內 5 次失敗鎖定 30 分鐘",
+        "實作 JWT Access Token（15m）＋ HttpOnly/Secure/SameSite=Strict Refresh Token（7d RTR 重放全撤銷）",
+        "實作多租戶 Tenant Context 中介層與 RBAC 權限防護，完成 Group A 與 Group B（商家設定）端點"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-103",
+      "code": "BE_CAMPAIGN_ORDER",
+      "title": "實作開團管理與公開免登入下單回報模組（Group C & D API）",
+      "phase": "IMPLEMENTING",
+      "target_agent": "Backend Coder",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-102"
+      ],
+      "input_context": [
+        "contracts/openapi.yaml",
+        "contracts/types/api.ts",
+        "docs/SDD_SYSTEM.md",
+        "docs/SDD_SECURITY.md"
+      ],
+      "output_artifacts": [
+        "src/modules/campaigns/",
+        "src/modules/orders/",
+        "src/app/api/v1/public/"
+      ],
+      "acceptance_criteria": [
+        "實作開團活動與品項 CRUD，所有查詢強制綁定 tenant_id 防止 IDOR",
+        "公開下單支援 Idempotency-Key、原子庫存扣減防超賣、高熵 orderToken SHA-256 儲存與買家 PII AES-256-GCM 加密",
+        "公開查詢統一回傳 404 防列舉、遮罩 PII，匯款回報強制驗證末五碼 ^[0-9]{5}$ 嚴禁收存完整帳號"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-104",
+      "code": "BE_AI_FINOPS",
+      "title": "實作 AI 文案／LINE 喊單解析與三層 FinOps 熔斷模組（Group E & H API）",
+      "phase": "IMPLEMENTING",
+      "target_agent": "Backend Coder",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-102"
+      ],
+      "input_context": [
+        "contracts/openapi.yaml",
+        "contracts/types/api.ts",
+        "docs/SDD_SYSTEM.md",
+        "docs/SDD_SECURITY.md"
+      ],
+      "output_artifacts": [
+        "src/modules/ai/",
+        "src/modules/finops/",
+        "src/app/api/v1/admin/finops/"
+      ],
+      "acceptance_criteria": [
+        "實作 XML Nonce Prompt 隔離、字元上限（1,500 / 4,000 字）與 Zod 輸出白名單驗證",
+        "實作 Redis ai_inflight 併發鎖、25 秒逾時與 PostgreSQL SELECT FOR UPDATE 原子扣點帳本，確保 AI 失敗或逾時零扣點",
+        "實作 L1/L2/L3 FinOps 熔斷（NORMAL / PAUSE_FREE / GLOBAL_PAUSE）與 SYS_ADMIN 監控／稽核寫入端點"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-105",
+      "code": "BE_RECONCILE_PRIVACY",
+      "title": "實作末五碼智慧對帳核銷與買家個資匿名化模組（Group F & Privacy API）",
+      "phase": "IMPLEMENTING",
+      "target_agent": "Backend Coder",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-103"
+      ],
+      "input_context": [
+        "contracts/openapi.yaml",
+        "contracts/types/api.ts",
+        "docs/SDD_SYSTEM.md",
+        "docs/SDD_SECURITY.md"
+      ],
+      "output_artifacts": [
+        "src/modules/reconciliation/",
+        "src/modules/privacy/",
+        "src/app/api/v1/campaigns/"
+      ],
+      "acceptance_criteria": [
+        "網銀明細解析嚴格採純記憶體處理零落地（Zero Disk Persistence），自動分類 MATCHED / DISCREPANCY / PENDING_PAYMENT",
+        "支援批次核銷確認與客製化催款文案生成",
+        "實作手動與 180 天排程買家個資匿名化（Cron 端點強制驗證 CRON_SECRET）"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-106",
+      "code": "BE_BILLING_WEBHOOK",
+      "title": "實作訂閱計費、Payment Adapter 與金流 Webhook 冪等模組（Group G & Dashboard API）",
+      "phase": "IMPLEMENTING",
+      "target_agent": "Backend Coder",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-102"
+      ],
+      "input_context": [
+        "contracts/openapi.yaml",
+        "contracts/types/api.ts",
+        "docs/SDD_SYSTEM.md",
+        "docs/SDD_SECURITY.md"
+      ],
+      "output_artifacts": [
+        "src/modules/billing/",
+        "src/app/api/v1/billing/",
+        "src/app/api/v1/dashboard/"
+      ],
+      "acceptance_criteria": [
+        "100% 後端權威定價（Starter NT$590 / Pro NT$1,490 / 早鳥年繳 NT$3,990 / 點數包 NT$290），禁止前端傳入金額",
+        "實作 Stripe Raw Body HMAC 驗簽與 300 秒防重放，透過 webhook_events 唯一鍵達成冪等入帳與配額同步",
+        "完成賣家工作台 Dashboard 營收與待辦總覽統計端點"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-201",
+      "code": "FE_DESIGN_SYSTEM",
+      "title": "建置 Mobile-First 設計系統、共用元件與 API Client 攔截層",
+      "phase": "IMPLEMENTING",
+      "target_agent": "Frontend Coder",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-101"
+      ],
+      "input_context": [
+        "docs/SDD_UI.md",
+        "contracts/types/api.ts",
+        "docs/SDD_SECURITY.md"
+      ],
+      "output_artifacts": [
+        "src/components/ui/",
+        "src/lib/api-client.ts",
+        "src/app/globals.css"
+      ],
+      "acceptance_criteria": [
+        "落實 Mobile-First 與 LINE/IG 內建瀏覽器適配（100dvh、安全區、≥44px 觸控、iOS ≥16px 字體、tabular-nums、剪貼簿降級方案）",
+        "建置 Normal / Empty / Loading / Error 通用狀態元件與 Paywall 升級引導彈窗",
+        "嚴禁使用 dangerouslySetInnerHTML 與 javascript: 連結，全面套用強型別 contracts/types/api.ts"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-202",
+      "code": "FE_AUTH_DASHBOARD",
+      "title": "實作認證引導頁（P01）、賣家工作台（P02）與商家設定頁（P10）",
+      "phase": "IMPLEMENTING",
+      "target_agent": "Frontend Coder",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-201",
+        "TASK-102"
+      ],
+      "input_context": [
+        "docs/SDD_UI.md",
+        "contracts/types/api.ts"
+      ],
+      "output_artifacts": [
+        "src/app/(auth)/",
+        "src/app/app/dashboard/page.tsx",
+        "src/app/app/settings/page.tsx"
+      ],
+      "acceptance_criteria": [
+        "完整實作 P01（首頁、註冊、登入、Email 驗證、30 秒商家引導）、P02（營收與配額總覽）與 P10（商家設定、Pro 隱藏浮水印、手動匿名化）",
+        "每頁皆具備完整 Normal / Empty / Loading / Error 四態與表單驗證"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-203",
+      "code": "FE_PUBLIC_ORDER_LINK",
+      "title": "實作公開免登入開團下單頁（P03）與訂單查詢回報頁（P04）",
+      "phase": "IMPLEMENTING",
+      "target_agent": "Frontend Coder",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-201",
+        "TASK-103"
+      ],
+      "input_context": [
+        "docs/SDD_UI.md",
+        "contracts/types/api.ts"
+      ],
+      "output_artifacts": [
+        "src/app/c/[campaignSlug]/page.tsx",
+        "src/app/o/[orderToken]/page.tsx"
+      ],
+      "acceptance_criteria": [
+        "P03 行動端 ≤600px 置中佈局、即時試算運費總計、顯著標示零二清免責聲明與 Powered by Hibi PLG 導流標籤",
+        "P04 顯示遮罩後買家資訊，末五碼輸入強制僅允許 5 位數字並附防呆提醒不可填寫完整帳號，無效連結顯示友善 404"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-204",
+      "code": "FE_CAMPAIGN_RECONCILE",
+      "title": "實作開團管理頁（P05）與末五碼智慧對帳催款面板（P08）",
+      "phase": "IMPLEMENTING",
+      "target_agent": "Frontend Coder",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-201",
+        "TASK-103",
+        "TASK-105"
+      ],
+      "input_context": [
+        "docs/SDD_UI.md",
+        "contracts/types/api.ts"
+      ],
+      "output_artifacts": [
+        "src/app/app/campaigns/page.tsx",
+        "src/app/app/campaigns/[id]/page.tsx",
+        "src/app/app/campaigns/[id]/reconcile/page.tsx"
+      ],
+      "acceptance_criteria": [
+        "P05 支援快速開團、動態品項與庫存編輯、一鍵複製開團連結與訂單清單篩選",
+        "P08 支援貼上／上傳網銀明細、三頁籤（精準吻合/異常待查/尚未匯款）批次核銷與一鍵複製催款文案"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-205",
+      "code": "FE_AI_STUDIO_PARSER",
+      "title": "實作 AI 文案客服工作室（P06）與 LINE 喊單解析工作台（P07）",
+      "phase": "IMPLEMENTING",
+      "target_agent": "Frontend Coder",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-201",
+        "TASK-104"
+      ],
+      "input_context": [
+        "docs/SDD_UI.md",
+        "contracts/types/api.ts"
+      ],
+      "output_artifacts": [
+        "src/app/app/ai-studio/page.tsx",
+        "src/app/app/campaigns/[id]/parse/page.tsx"
+      ],
+      "acceptance_criteria": [
+        "P06 支援字元計數（≤1,500 字）、多通路文案與客服回覆生成、法規免責提醒、一鍵複製與一鍵轉開團",
+        "P07 強制實作「AI 解析預覽修正（低信心度標紅）→ 確認批次入單」兩步驟防呆，並妥善呈現配額耗盡 Paywall 與 FinOps 熔斷降級態"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-206",
+      "code": "FE_BILLING_ADMIN",
+      "title": "實作方案訂閱加值頁（P09）與 SYS_ADMIN 償債熔斷監控台（P11）",
+      "phase": "IMPLEMENTING",
+      "target_agent": "Frontend Coder",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-201",
+        "TASK-104",
+        "TASK-106"
+      ],
+      "input_context": [
+        "docs/SDD_UI.md",
+        "contracts/types/api.ts"
+      ],
+      "output_artifacts": [
+        "src/app/app/billing/page.tsx",
+        "src/app/app/billing/result/page.tsx",
+        "src/app/admin/finops/page.tsx"
+      ],
+      "acceptance_criteria": [
+        "P09 呈現完整方案比較、早鳥年繳倒數名額、點數加值包與結帳回跳輪詢狀態",
+        "P11 專供 SYS_ADMIN 存取，顯示百萬償債進度條、毛利率與 FinOps 狀態切換（需輸入 CONFIRM 二次確認與稽核原因）"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-301",
+      "code": "QA_BACKEND_SECURITY",
+      "title": "執行後端整合測試與 SEC-01 至 SEC-12 資安合規驗收",
+      "phase": "VERIFYING",
+      "target_agent": "QA",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-102",
+        "TASK-103",
+        "TASK-104",
+        "TASK-105",
+        "TASK-106"
+      ],
+      "input_context": [
+        "contracts/openapi.yaml",
+        "docs/SDD_SECURITY.md",
+        "docs/SDD_SYSTEM.md"
+      ],
+      "output_artifacts": [
+        "tests/backend/",
+        ".agents/reports/qa_pass_TASK-301.md"
+      ],
+      "acceptance_criteria": [
+        "實際執行測試並記錄真實終端機輸出至 .agents/reports/qa_[pass|fail]_TASK-301.md",
+        "完整覆蓋跨租戶 IDOR 防護、末五碼正則與網銀零落地、AI 逾時零扣點、FinOps 三層熔斷與 Webhook 驗簽冪等測試"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-302",
+      "code": "QA_FRONTEND_E2E",
+      "title": "執行前端 P01–P11 核心旅程 E2E 與四態互動驗收",
+      "phase": "VERIFYING",
+      "target_agent": "QA",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-202",
+        "TASK-203",
+        "TASK-204",
+        "TASK-205",
+        "TASK-206"
+      ],
+      "input_context": [
+        "docs/SDD_UI.md",
+        "contracts/types/api.ts"
+      ],
+      "output_artifacts": [
+        "tests/e2e/",
+        ".agents/reports/qa_pass_TASK-302.md"
+      ],
+      "acceptance_criteria": [
+        "驗證賣家註冊→開團→買家免登入下單→回報末五碼→對帳核銷與 Paywall 升級完整閉環",
+        "驗證行動端 RWD（含 LINE 內建瀏覽器視窗尺寸）與四種互動狀態（Normal / Empty / Loading / Error），寫入真實報告至 .agents/reports/"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    },
+    {
+      "id": "TASK-401",
+      "code": "REVIEW_MVP_GATE",
+      "title": "執行 MVP 全量 git diff 審查與 [CRITICAL-SEC] 資安閘門檢核",
+      "phase": "REVIEWING",
+      "target_agent": "Reviewer",
+      "status": "READY_FOR_DEV",
+      "dependencies": [
+        "TASK-301",
+        "TASK-302"
+      ],
+      "input_context": [
+        "AGENTS.md",
+        "docs/SDD_SECURITY.md",
+        ".agents/reports/qa_pass_TASK-301.md",
+        ".agents/reports/qa_pass_TASK-302.md"
+      ],
+      "output_artifacts": [
+        ".agents/reports/review_TASK-401.md"
+      ],
+      "acceptance_criteria": [
+        "僅在確認 qa_pass_TASK-301.md 與 qa_pass_TASK-302.md 存在後啟動審查",
+        "逐檔檢查 git diff，確認零 [CRITICAL-SEC] 違規、強型別合規、無硬編碼機密與無 PII 外洩日誌，產出正式審查報告"
+      ],
+      "retry_count": 0,
+      "max_retries": 3,
+      "completed_at": null
+    }
+  ]
+}

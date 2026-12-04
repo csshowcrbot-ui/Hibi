@@ -1,0 +1,1643 @@
+openapi: 3.1.0
+info:
+  title: Hibi（日々商務助手）RESTful API 凍結契約
+  version: 1.0.0-frozen
+  description: |
+    本檔案為 Hibi P0 MVP 階段唯一官方 API 介面契約（Single Source of Truth），覆蓋 Group A–H 共 33 條路徑、36 支核心操作端點。
+    - 嚴格對齊 `PRD.md`、`docs/SDD_UI.md`、`docs/SDD_SYSTEM.md`、`docs/SDD_SECURITY.md` 與 `ADR.md`。
+    - 所有認證後 API 之租戶識別碼（`tenantId`）一律自已驗證 JWT Claim 注入，嚴禁信任前端傳入。
+    - 所有金額欄位統一以新台幣正整數（`Twd` 後綴）表示（ADR-005）。
+    - 嚴禁收存完整銀行帳號或信用卡號；匯款回報僅允許 5 位半形數字 `accountLast5`。
+
+servers:
+  - url: https://hibi.tw
+    description: 正式環境（Production）
+  - url: http://localhost:3000
+    description: 本機開發環境（Local Dev）
+
+tags:
+  - name: Group A - Auth & Onboarding
+    description: 註冊、登入、JWT/RTR 換發、Email 驗證與 30 秒商家引導（P01a–P01e）
+  - name: Group B - Dashboard & Settings
+    description: 賣家工作台總覽、商家設定、變更密碼與買家個資手動匿名化（P02, P10）
+  - name: Group C - Campaigns & Orders
+    description: 開團活動 CRUD 與開團訂單清單查詢（P05a–P05c）
+  - name: Group D - Public Order Link
+    description: 公開免登入開團下單頁與高熵 Token 訂單查詢／末五碼匯款回報（P03, P04）
+  - name: Group E - AI Studio & LINE Parser
+    description: 多通路文案、客服回覆、歷史紀錄、LINE +1 解析與批次建單（P06, P07）
+  - name: Group F - Reconciliation
+    description: 網銀明細純記憶體零落地比對、批次核銷與異常標記（P08）
+  - name: Group G - Billing & Webhooks
+    description: 方案訂閱、點數加值包、結帳輪詢與金流簽章 Webhook（P09a–P09b）
+  - name: Group H - SYS_ADMIN FinOps
+    description: 百萬償債毛利儀表板、全域熔斷開關與單戶限流（P11，零買家 PII）
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 15 分鐘有效 Access Token（僅存前端記憶體，Payload 嚴禁含 PII）
+    RefreshCookie:
+      type: apiKey
+      in: cookie
+      name: hibi_rt
+      description: 7 天有效 Refresh Token（HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth）
+    WebhookSignature:
+      type: apiKey
+      in: header
+      name: Stripe-Signature
+      description: 金流供應商簽章標頭（Stripe-Signature 或綠界/藍新驗證欄位）
+
+  parameters:
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: UUIDv4 格式冪等鍵，防止雙重送出造成重複建單、扣點或核銷（Redis 快取 10 分鐘）
+      schema:
+        type: string
+        format: uuid
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSizeQuery:
+      name: pageSize
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  headers:
+    NoReferrerHeader:
+      description: 防止高熵 orderToken 透過 Referer 洩漏至第三方網站
+      schema:
+        type: string
+        enum: [no-referrer]
+    NoStoreCacheHeader:
+      description: 禁止代理伺服器或共用裝置快取私人訂單查詢回應
+      schema:
+        type: string
+        enum: [no-store, private]
+
+  schemas:
+    PaginationMeta:
+      type: object
+      required: [page, pageSize, total]
+      properties:
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1 }
+        total: { type: integer, minimum: 0 }
+
+    ApiResponseMeta:
+      type: object
+      required: [requestId]
+      properties:
+        requestId: { type: string }
+        pagination: { $ref: '#/components/schemas/PaginationMeta' }
+
+    ApiErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR
+        - INVALID_LAST5
+        - CAMPAIGN_CLOSED
+        - CAMPAIGN_NOT_CLOSED
+        - VERIFY_TOKEN_EXPIRED
+        - INVALID_CURRENT_PASSWORD
+        - WEAK_PASSWORD
+        - INVALID_STATEMENT_FORMAT
+        - OVERRIDE_REASON_REQUIRED
+        - INVALID_SIGNATURE
+        - CONFIRM_KEYWORD_INVALID
+        - UNAUTHORIZED
+        - INVALID_CREDENTIALS
+        - TOKEN_INVALID_OR_REPLAYED
+        - QUOTA_EXCEEDED
+        - CAMPAIGN_LIMIT_EXCEEDED
+        - FORBIDDEN
+        - EMAIL_NOT_VERIFIED
+        - PLAN_UPGRADE_REQUIRED
+        - NOT_FOUND
+        - CAMPAIGN_NOT_FOUND
+        - ORDER_NOT_FOUND
+        - EMAIL_EXISTS
+        - SLUG_TAKEN
+        - OUT_OF_STOCK
+        - ORDER_ALREADY_PAID
+        - REVISION_LIMIT_EXCEEDED
+        - ORDER_STATUS_CONFLICT
+        - EARLY_BIRD_SOLD_OUT
+        - IDEMPOTENCY_IN_PROGRESS
+        - PAYLOAD_TOO_LARGE
+        - RATE_LIMITED
+        - ACCOUNT_LOCKED
+        - COOLDOWN_ACTIVE
+        - AI_CONCURRENT_LIMIT
+        - INTERNAL_SERVER_ERROR
+        - PAYMENT_PROVIDER_ERROR
+        - FINOPS_FREE_PAUSED
+        - FINOPS_GLOBAL_PAUSED
+        - AI_TIMEOUT_NO_CHARGE
+
+    ApiErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code: { $ref: '#/components/schemas/ApiErrorCode' }
+            message: { type: string }
+            requestId: { type: string }
+            details:
+              type: object
+              properties:
+                field: { type: string }
+                reason: { type: string }
+                retryAfterSeconds: { type: integer }
+                savedHoursEstimate: { type: number }
+                remainingStockByItemId:
+                  type: object
+                  additionalProperties: { type: integer }
+
+    UserRole:
+      type: string
+      enum: [MERCHANT_OWNER, MERCHANT_STAFF, SYS_ADMIN]
+
+    PlanTier:
+      type: string
+      enum: [FREE, STARTER, PRO]
+
+    BillingCycle:
+      type: string
+      enum: [NONE, MONTHLY, YEARLY, EARLY_BIRD]
+
+    SubscriptionStatus:
+      type: string
+      enum: [ACTIVE, PAST_DUE, CANCELLED]
+
+    BillingItemType:
+      type: string
+      enum: [STARTER_MONTHLY, STARTER_YEARLY, PRO_MONTHLY, PRO_YEARLY, EARLY_BIRD_YEARLY, ADDON_200]
+
+    CampaignStatus:
+      type: string
+      enum: [DRAFT, OPEN, CLOSED]
+
+    OrderStatus:
+      type: string
+      enum: [PENDING_PAYMENT, REPORTED, DISCREPANCY, PAID, CANCELLED]
+
+    AiChannel:
+      type: string
+      enum: [LINE, IG_FB, SHOPEE]
+
+    AiTone:
+      type: string
+      enum: [FRIENDLY, PROFESSIONAL, CONCISE]
+
+    FinopsKillSwitchMode:
+      type: string
+      enum: [NORMAL, PAUSE_FREE, GLOBAL_PAUSE]
+
+    TenantProfileDto:
+      type: object
+      required: [id, merchantName, defaultShippingFeeTwd, hideBranding]
+      properties:
+        id: { type: string, format: uuid }
+        merchantName: { type: string, minLength: 2, maxLength: 60 }
+        contactHandle: { type: [string, 'null'], maxLength: 100 }
+        paymentInstructions: { type: [string, 'null'], maxLength: 1000 }
+        defaultShippingFeeTwd: { type: integer, minimum: 0 }
+        defaultFreeShippingTwd: { type: [integer, 'null'], minimum: 0 }
+        hideBranding: { type: boolean }
+        onboardingCompletedAt: { type: [string, 'null'], format: date-time }
+
+    QuotaSummaryDto:
+      type: object
+      required:
+        - planTier
+        - aiUsed
+        - aiLimit
+        - planAiRemaining
+        - addonCredits
+        - activeCampaigns
+        - campaignLimit
+        - monthlyOrders
+        - monthlyOrderLimit
+      properties:
+        planTier: { $ref: '#/components/schemas/PlanTier' }
+        aiUsed: { type: integer, minimum: 0 }
+        aiLimit: { type: integer, minimum: 0 }
+        planAiRemaining: { type: integer, minimum: 0 }
+        addonCredits: { type: integer, minimum: 0 }
+        activeCampaigns: { type: integer, minimum: 0 }
+        campaignLimit: { type: integer, minimum: 1 }
+        monthlyOrders: { type: integer, minimum: 0 }
+        monthlyOrderLimit: { type: integer, minimum: 1 }
+        periodResetAt: { type: [string, 'null'], format: date-time }
+
+    RemainingAiQuotaDto:
+      type: object
+      required: [plan, addon]
+      properties:
+        plan: { type: integer, minimum: 0 }
+        addon: { type: integer, minimum: 0 }
+
+    PaymentReportDto:
+      type: object
+      required: [accountLast5, reportedAmountTwd, transferDate, revisionCount, updatedAt]
+      properties:
+        accountLast5:
+          type: string
+          pattern: '^[0-9]{5}$'
+          description: 嚴格 5 位半形數字轉帳帳號末五碼
+        reportedAmountTwd:
+          type: integer
+          minimum: 1
+          description: 買家回報轉帳金額（新台幣整數，ADR-005 統一定案）
+        transferDate:
+          type: string
+          format: date
+        revisionCount:
+          type: integer
+          minimum: 0
+          maximum: 1
+        updatedAt:
+          type: string
+          format: date-time
+
+    CampaignItemInput:
+      type: object
+      required: [name, priceTwd, variants]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 60 }
+        priceTwd: { type: integer, minimum: 1, maximum: 999999 }
+        variants:
+          type: array
+          maxItems: 20
+          items: { type: string, maxLength: 60 }
+        stockLimit: { type: [integer, 'null'], minimum: 1 }
+
+    CampaignItemDto:
+      type: object
+      required: [id, name, priceTwd, variants, stockUsed, sortOrder]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        priceTwd: { type: integer }
+        variants:
+          type: array
+          items: { type: string }
+        stockLimit: { type: [integer, 'null'] }
+        stockUsed: { type: integer }
+        remainingStock: { type: [integer, 'null'] }
+        sortOrder: { type: integer }
+
+  responses:
+    BadRequest:
+      description: 請求參數驗證失敗或業務狀態不符
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiErrorResponse' }
+    Unauthorized:
+      description: 未登入、Access Token 過期或 Refresh Token 重放吊銷
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiErrorResponse' }
+    QuotaExceeded:
+      description: 配額或開團上限耗盡，應導向 PaywallModal
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiErrorResponse' }
+    Forbidden:
+      description: 權限不足、跨租戶越權或 Email 未驗證
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiErrorResponse' }
+    NotFound:
+      description: 查無資源或無效高熵 Token
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiErrorResponse' }
+    Conflict:
+      description: 資源衝突（如庫存不足、Slug 重複、早鳥額滿）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiErrorResponse' }
+    TooManyRequests:
+      description: 觸發 Rate Limit、暴力破解鎖定或 AI 併發限制
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiErrorResponse' }
+    FinopsPaused:
+      description: FinOps L3 熔斷啟動（免費版暫停或全站維護）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiErrorResponse' }
+    AiTimeoutNoCharge:
+      description: AI 推論逾時或輸出驗證失敗，保證零扣點
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiErrorResponse' }
+
+paths:
+  # ==========================================================================
+  # Group A：認證與引導（7 支端點）
+  # ==========================================================================
+  /api/v1/auth/register:
+    post:
+      tags: [Group A - Auth & Onboarding]
+      summary: 賣家註冊帳號並寄送 Email 驗證信（P01b）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, acceptedTerms]
+              additionalProperties: false
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                password: { type: string, minLength: 12, maxLength: 128 }
+                acceptedTerms: { type: boolean, const: true }
+                utmSource: { type: string, maxLength: 64 }
+                ref: { type: string, maxLength: 64 }
+      responses:
+        '201':
+          description: 註冊成功（初始為 Free 方案，待 Email 驗證解鎖 10 次 AI 體驗）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [userId, tenantId, email, emailVerified]
+                    properties:
+                      userId: { type: string, format: uuid }
+                      tenantId: { type: string, format: uuid }
+                      email: { type: string, format: email }
+                      emailVerified: { type: boolean, const: false }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/login:
+    post:
+      tags: [Group A - Auth & Onboarding]
+      summary: 賣家／管理員登入（P01c，5 次失敗鎖定 30 分鐘）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              additionalProperties: false
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: 登入成功，回傳 15 分鐘 JWT 並設定 HttpOnly Refresh Cookie
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [accessToken, expiresIn, user]
+                    properties:
+                      accessToken: { type: string }
+                      expiresIn: { type: integer, const: 900 }
+                      user:
+                        type: object
+                        required: [id, role, tenantId, emailVerified, onboardingCompleted]
+                        properties:
+                          id: { type: string, format: uuid }
+                          role: { $ref: '#/components/schemas/UserRole' }
+                          tenantId: { type: [string, 'null'], format: uuid }
+                          emailVerified: { type: boolean }
+                          onboardingCompleted: { type: boolean }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Group A - Auth & Onboarding]
+      summary: 換發 Access Token（實作 RTR，偵測重放立即吊銷全會話）
+      security:
+        - RefreshCookie: []
+      responses:
+        '200':
+          description: 換發成功並輪替新 Refresh Cookie
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [accessToken, expiresIn]
+                    properties:
+                      accessToken: { type: string }
+                      expiresIn: { type: integer, const: 900 }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Group A - Auth & Onboarding]
+      summary: 登出並吊銷當前 Refresh Token Family
+      security:
+        - BearerAuth: []
+      responses:
+        '204': { description: 登出成功 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/auth/verify-email:
+    post:
+      tags: [Group A - Auth & Onboarding]
+      summary: 驗證註冊 Email（P01d）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              additionalProperties: false
+              properties:
+                token: { type: string, minLength: 16, maxLength: 128 }
+      responses:
+        '200':
+          description: 驗證成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [emailVerified]
+                    properties:
+                      emailVerified: { type: boolean, const: true }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/v1/auth/resend-verification:
+    post:
+      tags: [Group A - Auth & Onboarding]
+      summary: 重新寄送 Email 驗證信（60 秒冷卻）
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 已重新發送驗證信
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [cooldownSeconds]
+                    properties:
+                      cooldownSeconds: { type: integer }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/onboarding:
+    post:
+      tags: [Group A - Auth & Onboarding]
+      summary: 完成 30 秒商家快速引導（P01e，限 MERCHANT_OWNER）
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [merchantName]
+              additionalProperties: false
+              properties:
+                merchantName: { type: string, minLength: 2, maxLength: 50 }
+                contactHandle: { type: [string, 'null'], maxLength: 100 }
+                paymentInstructions: { type: [string, 'null'], maxLength: 1000 }
+                defaultShippingFeeTwd: { type: integer, minimum: 0 }
+                defaultFreeShippingTwd: { type: [integer, 'null'], minimum: 0 }
+      responses:
+        '200':
+          description: 引導設定完成
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [tenant]
+                    properties:
+                      tenant: { $ref: '#/components/schemas/TenantProfileDto' }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ==========================================================================
+  # Group B：工作台總覽與商家設定（5 支端點）
+  # ==========================================================================
+  /api/v1/dashboard/summary:
+    get:
+      tags: [Group B - Dashboard & Settings]
+      summary: 取得賣家工作台營收、配額與進行中開團總覽（P02）
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 工作台總覽資料
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [summary, quota, subscriptionStatus, finopsMode, activeCampaignList]
+                    properties:
+                      summary:
+                        type: object
+                        required: [totalOrders, estimatedRevenueTwd, reconciledRevenueTwd, pendingCollectionTwd]
+                        properties:
+                          totalOrders: { type: integer }
+                          estimatedRevenueTwd: { type: integer }
+                          reconciledRevenueTwd: { type: integer }
+                          pendingCollectionTwd: { type: integer }
+                      quota: { $ref: '#/components/schemas/QuotaSummaryDto' }
+                      subscriptionStatus: { $ref: '#/components/schemas/SubscriptionStatus' }
+                      gracePeriodEndsAt: { type: [string, 'null'], format: date-time }
+                      finopsMode: { $ref: '#/components/schemas/FinopsKillSwitchMode' }
+                      activeCampaignList:
+                        type: array
+                        items: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/settings:
+    get:
+      tags: [Group B - Dashboard & Settings]
+      summary: 取得商家設定、品牌浮水印權限與可匿名化之結案開團（P10，限 MERCHANT_OWNER）
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 商家設定資料
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    patch:
+      tags: [Group B - Dashboard & Settings]
+      summary: 更新商家基本設定與 Pro 隱藏品牌浮水印開關（P10，限 MERCHANT_OWNER）
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                merchantName: { type: string, minLength: 2, maxLength: 50 }
+                contactHandle: { type: [string, 'null'], maxLength: 100 }
+                paymentInstructions: { type: [string, 'null'], maxLength: 1000 }
+                defaultShippingFeeTwd: { type: integer, minimum: 0 }
+                defaultFreeShippingTwd: { type: [integer, 'null'], minimum: 0 }
+                hideBranding: { type: boolean }
+      responses:
+        '200':
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [tenant]
+                    properties:
+                      tenant: { $ref: '#/components/schemas/TenantProfileDto' }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/v1/settings/change-password:
+    post:
+      tags: [Group B - Dashboard & Settings]
+      summary: 變更密碼並吊銷其他裝置 Refresh Tokens（P10）
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              additionalProperties: false
+              properties:
+                currentPassword: { type: string, minLength: 1, maxLength: 128 }
+                newPassword: { type: string, minLength: 12, maxLength: 128 }
+      responses:
+        '200':
+          description: 密碼已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [changed]
+                    properties:
+                      changed: { type: boolean, const: true }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/v1/privacy/campaigns/{id}/anonymize:
+    post:
+      tags: [Group B - Dashboard & Settings]
+      summary: 手動匿名化已結案開團之買家 PII（P10，限 MERCHANT_OWNER，須 CONFIRM）
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmKeyword]
+              additionalProperties: false
+              properties:
+                confirmKeyword: { type: string, const: CONFIRM }
+      responses:
+        '200':
+          description: 匿名化完成並寫入審計日誌
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [campaignId, anonymizedOrderCount, anonymizedAt]
+                    properties:
+                      campaignId: { type: string, format: uuid }
+                      anonymizedOrderCount: { type: integer }
+                      anonymizedAt: { type: string, format: date-time }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ==========================================================================
+  # Group C：開團活動管理（5 支端點）
+  # ==========================================================================
+  /api/v1/campaigns:
+    get:
+      tags: [Group C - Campaigns & Orders]
+      summary: 取得所屬租戶開團活動列表（P05a）
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/CampaignStatus' }
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+      responses:
+        '200':
+          description: 開團列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { type: object } }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+    post:
+      tags: [Group C - Campaigns & Orders]
+      summary: 建立開團活動與商品品項（P05b）
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, shippingFeeTwd, items]
+              additionalProperties: false
+              properties:
+                title: { type: string, minLength: 2, maxLength: 80 }
+                slug: { type: string, pattern: '^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$' }
+                description: { type: [string, 'null'], maxLength: 2000 }
+                status: { type: string, enum: [DRAFT, OPEN], default: OPEN }
+                closesAt: { type: [string, 'null'], format: date-time }
+                shippingFeeTwd: { type: integer, minimum: 0 }
+                freeShippingThresholdTwd: { type: [integer, 'null'], minimum: 0 }
+                paymentInstructionsOverride: { type: [string, 'null'], maxLength: 1000 }
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { $ref: '#/components/schemas/CampaignItemInput' }
+      responses:
+        '201':
+          description: 建立成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '402': { $ref: '#/components/responses/QuotaExceeded' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v1/campaigns/{id}:
+    get:
+      tags: [Group C - Campaigns & Orders]
+      summary: 取得單一開團詳情與統計（P05c，強制 tenant_id 隔離）
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 開團詳情與品項列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Group C - Campaigns & Orders]
+      summary: 更新開團設定、結單狀態或品項（P05c）
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: { type: string, minLength: 2, maxLength: 80 }
+                slug: { type: string, pattern: '^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$' }
+                description: { type: [string, 'null'], maxLength: 2000 }
+                status: { $ref: '#/components/schemas/CampaignStatus' }
+                closesAt: { type: [string, 'null'], format: date-time }
+                shippingFeeTwd: { type: integer, minimum: 0 }
+                freeShippingThresholdTwd: { type: [integer, 'null'], minimum: 0 }
+                paymentInstructionsOverride: { type: [string, 'null'], maxLength: 1000 }
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { $ref: '#/components/schemas/CampaignItemInput' }
+      responses:
+        '200':
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v1/campaigns/{id}/orders:
+    get:
+      tags: [Group C - Campaigns & Orders]
+      summary: 取得單一開團訂單列表（支援狀態篩選與關鍵字搜尋）
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/OrderStatus' }
+        - name: q
+          in: query
+          description: 搜尋訂單編號、買家暱稱或末五碼
+          schema: { type: string, maxLength: 60 }
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+      responses:
+        '200':
+          description: 訂單分頁清單
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { type: object } }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ==========================================================================
+  # Group D：公開免登入開團下單與匯款回報（4 支端點）
+  # ==========================================================================
+  /api/v1/public/campaigns/{slug}:
+    get:
+      tags: [Group D - Public Order Link]
+      summary: 取得公開開團下單頁資訊（P03，免登入，支援 Edge Cache）
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$' }
+      responses:
+        '200':
+          description: 公開開團商品與運費規則
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/public/campaigns/{slug}/orders:
+    post:
+      tags: [Group D - Public Order Link]
+      summary: 公開免登入送出訂單（P03，原子扣庫存＋後端計價＋產生 144-bit 高熵 orderToken）
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items, buyerNickname, buyerPhone, deliveryInfo, acceptedPrivacy]
+              additionalProperties: false
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 30
+                  items:
+                    type: object
+                    required: [campaignItemId, quantity]
+                    additionalProperties: false
+                    properties:
+                      campaignItemId: { type: string, format: uuid }
+                      variant: { type: [string, 'null'], maxLength: 60 }
+                      quantity: { type: integer, minimum: 1, maximum: 99 }
+                buyerNickname: { type: string, minLength: 1, maxLength: 40 }
+                buyerName: { type: [string, 'null'], maxLength: 40 }
+                buyerPhone: { type: string, pattern: '^09[0-9]{8}$' }
+                deliveryInfo: { type: string, minLength: 2, maxLength: 200 }
+                buyerNote: { type: [string, 'null'], maxLength: 300 }
+                acceptedPrivacy: { type: boolean, const: true }
+      responses:
+        '201':
+          description: 訂單建立成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [orderNumber, orderToken, subtotalTwd, shippingFeeTwd, totalAmountTwd]
+                    properties:
+                      orderNumber: { type: string }
+                      orderToken: { type: string, minLength: 24 }
+                      subtotalTwd: { type: integer }
+                      shippingFeeTwd: { type: integer }
+                      totalAmountTwd: { type: integer }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/public/orders/{orderToken}:
+    get:
+      tags: [Group D - Public Order Link]
+      summary: 憑高熵 orderToken 查詢訂單與收款指引（P04，買家個資遮罩回傳）
+      parameters:
+        - name: orderToken
+          in: path
+          required: true
+          schema: { type: string, minLength: 20, maxLength: 64 }
+      responses:
+        '200':
+          description: 訂單查詢結果（僅含遮罩後買家資訊）
+          headers:
+            Referrer-Policy: { $ref: '#/components/headers/NoReferrerHeader' }
+            Cache-Control: { $ref: '#/components/headers/NoStoreCacheHeader' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/public/orders/{orderToken}/payment-report:
+    post:
+      tags: [Group D - Public Order Link]
+      summary: 買家提交匯款末五碼回報（P04，嚴格 ^\d{5}$，採用 reportedAmountTwd）
+      parameters:
+        - name: orderToken
+          in: path
+          required: true
+          schema: { type: string, minLength: 20, maxLength: 64 }
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transferDate, reportedAmountTwd, accountLast5]
+              additionalProperties: false
+              properties:
+                transferDate: { type: string, format: date }
+                reportedAmountTwd: { type: integer, minimum: 1 }
+                accountLast5: { type: string, pattern: '^[0-9]{5}$' }
+      responses:
+        '200':
+          description: 回報成功，狀態轉為 REPORTED
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [status, paymentReport]
+                    properties:
+                      status: { type: string, const: REPORTED }
+                      paymentReport: { $ref: '#/components/schemas/PaymentReportDto' }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  # ==========================================================================
+  # Group E：AI 工作室與 LINE `+1` 喊單解析（5 支端點）
+  # ==========================================================================
+  /api/v1/ai/copywriting:
+    post:
+      tags: [Group E - AI Studio & LINE Parser]
+      summary: AI 多通路商品文案生成（P06，受 FinOps L1/L2/L3 保護，逾時零扣點）
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productName, priceAndSpecs, sellingPoints, channels, tone]
+              additionalProperties: false
+              properties:
+                productName: { type: string, minLength: 1, maxLength: 80 }
+                priceAndSpecs: { type: string, minLength: 1, maxLength: 300 }
+                sellingPoints: { type: string, minLength: 5, maxLength: 1500 }
+                channels:
+                  type: array
+                  minItems: 1
+                  maxItems: 3
+                  items: { $ref: '#/components/schemas/AiChannel' }
+                tone: { $ref: '#/components/schemas/AiTone' }
+      responses:
+        '200':
+          description: 生成成功並扣除 1 點 AI 額度
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [generationId, outputs, remainingQuota]
+                    properties:
+                      generationId: { type: string, format: uuid }
+                      outputs:
+                        type: object
+                        additionalProperties: { type: string }
+                      remainingQuota: { $ref: '#/components/schemas/RemainingAiQuotaDto' }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '402': { $ref: '#/components/responses/QuotaExceeded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/FinopsPaused' }
+        '504': { $ref: '#/components/responses/AiTimeoutNoCharge' }
+
+  /api/v1/ai/cs-reply:
+    post:
+      tags: [Group E - AI Studio & LINE Parser]
+      summary: AI 客服 FAQ 智慧回覆生成（P06，總輸入 <= 1,500 字，逾時零扣點）
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [buyerQuestion, tone]
+              additionalProperties: false
+              properties:
+                buyerQuestion: { type: string, minLength: 2, maxLength: 800 }
+                storeRules: { type: [string, 'null'], maxLength: 700 }
+                tone: { $ref: '#/components/schemas/AiTone' }
+      responses:
+        '200':
+          description: 生成成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [generationId, replyText, remainingQuota]
+                    properties:
+                      generationId: { type: string, format: uuid }
+                      replyText: { type: string }
+                      remainingQuota: { $ref: '#/components/schemas/RemainingAiQuotaDto' }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '402': { $ref: '#/components/responses/QuotaExceeded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/FinopsPaused' }
+        '504': { $ref: '#/components/responses/AiTimeoutNoCharge' }
+
+  /api/v1/ai/history:
+    get:
+      tags: [Group E - AI Studio & LINE Parser]
+      summary: 取得近 30 筆 AI 生成歷史紀錄（P06）
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 30, default: 30 }
+      responses:
+        '200':
+          description: 歷史紀錄列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { type: object } }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+
+  /api/v1/campaigns/{id}/parse-line:
+    post:
+      tags: [Group E - AI Studio & LINE Parser]
+      summary: LINE 群組 +1 喊單 AI 結構化解析（P07 步驟 1，僅回傳草稿不入單，逾時零扣點）
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rawChatText]
+              additionalProperties: false
+              properties:
+                rawChatText: { type: string, minLength: 2, maxLength: 4000 }
+      responses:
+        '200':
+          description: 結構化解析草稿與信心度標記
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '402': { $ref: '#/components/responses/QuotaExceeded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/FinopsPaused' }
+        '504': { $ref: '#/components/responses/AiTimeoutNoCharge' }
+
+  /api/v1/campaigns/{id}/orders/batch:
+    post:
+      tags: [Group E - AI Studio & LINE Parser]
+      summary: 人工確認後批次建立訂單（P07 步驟 2，原子扣庫存）
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entries]
+              additionalProperties: false
+              properties:
+                generationId: { type: [string, 'null'], format: uuid }
+                entries:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [buyerNickname, campaignItemId, quantity]
+                    additionalProperties: false
+                    properties:
+                      buyerNickname: { type: string, minLength: 1, maxLength: 40 }
+                      campaignItemId: { type: string, format: uuid }
+                      variant: { type: [string, 'null'], maxLength: 60 }
+                      quantity: { type: integer, minimum: 1, maximum: 99 }
+      responses:
+        '201':
+          description: 批次建單完成
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  # ==========================================================================
+  # Group F：末五碼智慧對帳與一鍵催款（3 支端點）
+  # ==========================================================================
+  /api/v1/campaigns/{id}/reconcile/match:
+    post:
+      tags: [Group F - Reconciliation]
+      summary: 匯入網銀明細執行三態智慧比對（P08，純記憶體解析零落地）
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rawStatementText]
+              additionalProperties: false
+              properties:
+                rawStatementText: { type: string, minLength: 5, maxLength: 20000 }
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 標準網銀 CSV 檔案（<= 2MB）
+      responses:
+        '200':
+          description: 三態比對分類結果（MATCHED / DISCREPANCY / PENDING_PAYMENT）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '413':
+          description: CSV 檔案超過 2MB 或字數超限
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiErrorResponse' }
+
+  /api/v1/campaigns/{id}/reconcile/confirm:
+    post:
+      tags: [Group F - Reconciliation]
+      summary: 批次確認核銷轉為已收款 PAID（P08）
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderIds]
+              additionalProperties: false
+              properties:
+                orderIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: { type: string, format: uuid }
+                forceOverride: { type: boolean, default: false }
+                overrideReason: { type: string, minLength: 5, maxLength: 200 }
+      responses:
+        '200':
+          description: 批次核銷成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [reconciledCount, totalReconciledTwd]
+                    properties:
+                      reconciledCount: { type: integer }
+                      totalReconciledTwd: { type: integer }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v1/campaigns/{id}/orders/{orderId}/discrepancy:
+    patch:
+      tags: [Group F - Reconciliation]
+      summary: 標記單筆訂單為對帳異常並記錄備註（P08）
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: orderId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [discrepancyNote]
+              additionalProperties: false
+              properties:
+                discrepancyNote: { type: string, minLength: 2, maxLength: 300 }
+      responses:
+        '200':
+          description: 已更新異常標記
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ==========================================================================
+  # Group G：訂閱計費、點數加值與金流 Webhook（4 支端點）
+  # ==========================================================================
+  /api/v1/billing/overview:
+    get:
+      tags: [Group G - Billing & Webhooks]
+      summary: 取得訂閱方案、配額、早鳥剩餘名額與歷史帳單（P09a，限 MERCHANT_OWNER）
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 帳務與方案總覽
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/v1/billing/checkout:
+    post:
+      tags: [Group G - Billing & Webhooks]
+      summary: 建立合法金流結帳工作階段（P09a，後端權威定價，限 MERCHANT_OWNER）
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [itemType]
+              additionalProperties: false
+              properties:
+                itemType: { $ref: '#/components/schemas/BillingItemType' }
+      responses:
+        '200':
+          description: 結帳導轉連結與內部交易 ID
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [checkoutUrl, transactionId]
+                    properties:
+                      checkoutUrl: { type: string, format: uri }
+                      transactionId: { type: string, format: uuid }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '502':
+          description: 第三方金流服務連線失敗
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiErrorResponse' }
+
+  /api/v1/billing/checkout/{transactionId}/status:
+    get:
+      tags: [Group G - Billing & Webhooks]
+      summary: 輪詢結帳入帳狀態（P09b，最長 15 秒）
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: transactionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 交易狀態與最新配額
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/webhooks/payments/{provider}:
+    post:
+      tags: [Group G - Billing & Webhooks]
+      summary: 接收第三方金流簽章 Webhook（HMAC 驗簽＋資料庫冪等去重入帳）
+      security:
+        - WebhookSignature: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [stripe, ecpay, newebpay]
+      requestBody:
+        required: true
+        description: 原始未解析 Raw Body 位元組串流（供 HMAC / CheckMacValue 驗簽）
+        content:
+          application/json:
+            schema: { type: object }
+          application/x-www-form-urlencoded:
+            schema: { type: object }
+      responses:
+        '200':
+          description: 驗簽通過並完成冪等處理
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [received, deduplicated]
+                    properties:
+                      received: { type: boolean, const: true }
+                      deduplicated: { type: boolean }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  # ==========================================================================
+  # Group H：SYS_ADMIN 百萬償債毛利與 FinOps 監控台（3 支端點，零買家 PII）
+  # ==========================================================================
+  /api/v1/admin/finops/overview:
+    get:
+      tags: [Group H - SYS_ADMIN FinOps]
+      summary: 取得百萬償債進度、MRR、毛利率與今日 AI 成本監控（P11，限 SYS_ADMIN，零 PII）
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 財務與 FinOps 彙總數據
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/v1/admin/finops/config:
+    patch:
+      tags: [Group H - SYS_ADMIN FinOps]
+      summary: 切換全域 FinOps Kill-Switch 或調整每日預算閾值（P11，須 CONFIRM 與原因並寫入 CRITICAL 審計）
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmKeyword, reason]
+              additionalProperties: false
+              properties:
+                killSwitchMode: { $ref: '#/components/schemas/FinopsKillSwitchMode' }
+                dailyWarnCapUsd: { type: number, minimum: 0.5, maximum: 500 }
+                dailyEmergencyCapUsd: { type: number, minimum: 1, maximum: 1000 }
+                confirmKeyword: { type: string, const: CONFIRM }
+                reason: { type: string, minLength: 5, maxLength: 200 }
+      responses:
+        '200':
+          description: 配置已更新且全站 Redis 快取立即失效
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/v1/admin/finops/tenants/{tenantId}/throttle:
+    post:
+      tags: [Group H - SYS_ADMIN FinOps]
+      summary: 對異常高耗量租戶實施暫時 AI 限流（P11，依 ADR-005 須 CONFIRM 與原因並寫入 CRITICAL 審計）
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [durationMinutes, confirmKeyword, reason]
+              additionalProperties: false
+              properties:
+                durationMinutes: { type: integer, minimum: 15, maximum: 10080 }
+                confirmKeyword: { type: string, const: CONFIRM }
+                reason: { type: string, minLength: 5, maxLength: 200 }
+      responses:
+        '200':
+          description: 已設定租戶暫時限流
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [tenantId, aiThrottledUntil, auditEventId]
+                    properties:
+                      tenantId: { type: string, format: uuid }
+                      aiThrottledUntil: { type: string, format: date-time }
+                      auditEventId: { type: string, format: uuid }
+                  meta: { $ref: '#/components/schemas/ApiResponseMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
