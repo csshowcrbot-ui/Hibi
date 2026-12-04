@@ -5,8 +5,9 @@
   "description": "Hibi 日々商務助手 — 台灣微商與團購主專用免登入開團下單、AI 文案與末五碼智慧對帳 SaaS",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "prisma generate && next build",
     "start": "next start",
+    "postinstall": "prisma generate",
     "typecheck": "tsc --noEmit",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
