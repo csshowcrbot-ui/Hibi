@@ -3,6 +3,7 @@ import { EMAIL_VERIFY_TTL_MS, requireAuth } from '@/lib/auth';
 import { generateSecureToken, sha256Hex } from '@/lib/crypto';
 import { prisma } from '@/lib/db';
 import { AppError, generateRequestId, jsonError, jsonSuccess } from '@/lib/errors';
+import { sendVerificationEmail } from '@/lib/mail';
 import { getRedis } from '@/lib/redis';
 
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
 
     const user = await prisma.user.findUnique({
       where: { id: auth.userId },
-      select: { id: true, emailVerifiedAt: true },
+      select: { id: true, email: true, emailVerifiedAt: true },
     });
     if (!user) {
       throw new AppError('UNAUTHORIZED', '找不到對應的使用者帳號。');
@@ -42,6 +43,12 @@ export async function POST(request: Request) {
           emailVerifyTokenHash: sha256Hex(verifyToken),
           emailVerifyExpiresAt: new Date(Date.now() + EMAIL_VERIFY_TTL_MS),
         },
+      });
+
+      await sendVerificationEmail({
+        toEmail: user.email,
+        verifyToken,
+        requestId,
       });
     }
 

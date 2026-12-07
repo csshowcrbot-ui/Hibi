@@ -9,6 +9,7 @@ import {
 import { generateSecureToken, hashPassword, sha256Hex } from '@/lib/crypto';
 import { prisma } from '@/lib/db';
 import { AppError, generateRequestId, jsonError, jsonSuccess } from '@/lib/errors';
+import { sendVerificationEmail } from '@/lib/mail';
 import { enforceRateLimit } from '@/lib/rate-limit';
 
 const registerBodySchema = z
@@ -133,6 +134,12 @@ export async function POST(request: Request) {
       metadata: {
         referralSource,
       },
+    });
+
+    await sendVerificationEmail({
+      toEmail: created.user.email,
+      verifyToken,
+      requestId,
     });
 
     const responseData: RegisterResponse = {
