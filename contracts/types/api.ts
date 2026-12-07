@@ -794,3 +794,112 @@ export interface ThrottleTenantResponse {
   aiThrottledUntil: IsoDateTimeString;
   auditEventId: UuidString;
 }
+
+// ============================================================================
+// 12. Group I：`SYS_ADMIN` 會員狀態檢視與管理台（/admin/members）
+// ============================================================================
+
+export type AdminMemberStatusFilter = 'ALL' | 'ACTIVE' | 'SUSPENDED';
+export type AdminEmailVerifiedFilter = 'ALL' | 'VERIFIED' | 'UNVERIFIED';
+
+export interface AdminMembersQueryParams {
+  page?: number;
+  pageSize?: number;
+  q?: string;
+  role?: UserRole | 'ALL';
+  planTier?: PlanTier | 'ALL';
+  status?: AdminMemberStatusFilter;
+  emailVerified?: AdminEmailVerifiedFilter;
+}
+
+export interface AdminMembersSummaryDto {
+  totalUsers: number;
+  verifiedUsers: number;
+  unverifiedUsers: number;
+  suspendedUsers: number;
+  throttledTenants: number;
+  planDistribution: {
+    free: number;
+    starter: number;
+    pro: number;
+  };
+}
+
+export interface AdminMemberItemDto {
+  userId: UuidString;
+  email: string;
+  role: UserRole;
+  emailVerified: boolean;
+  emailVerifiedAt: IsoDateTimeString | null;
+  isSuspended: boolean;
+  createdAt: IsoDateTimeString;
+  tenantId: UuidString | null;
+  merchantName: string | null;
+  planTier: PlanTier | null;
+  billingCycle: BillingCycle | null;
+  subscriptionStatus: SubscriptionStatus | null;
+  onboardingCompleted: boolean;
+  isThrottled: boolean;
+  aiThrottledUntil: IsoDateTimeString | null;
+  planAiRemaining: number | null;
+  addonAiRemaining: number | null;
+  campaignCount: number;
+  orderCount: number;
+}
+
+export interface AdminMembersListResponse {
+  summary: AdminMembersSummaryDto;
+  items: AdminMemberItemDto[];
+}
+
+export interface UpdateAdminMemberStatusRequest {
+  isSuspended: boolean;
+  confirmKeyword: 'CONFIRM'; // 強制二次確認，嚴格大寫比對
+  reason: string; // 必填 5..200 字元
+}
+
+export interface UpdateAdminMemberStatusResponse {
+  userId: UuidString;
+  isSuspended: boolean;
+  revokedSessionCount: number;
+  auditEventId: UuidString;
+}
+
+export interface AdminVerifyMemberEmailRequest {
+  confirmKeyword: 'CONFIRM'; // 強制二次確認，嚴格大寫比對
+  reason: string; // 必填 5..200 字元
+}
+
+export interface AdminVerifyMemberEmailResponse {
+  userId: UuidString;
+  emailVerified: true;
+  emailVerifiedAt: IsoDateTimeString;
+  auditEventId: UuidString;
+}
+
+export interface AdminAdjustMemberQuotaRequest {
+  delta: number; // 非 0 整數（-10000..10000）
+  confirmKeyword: 'CONFIRM'; // 強制二次確認，嚴格大寫比對
+  reason: string; // 必填 5..200 字元
+}
+
+export interface AdminAdjustMemberQuotaResponse {
+  tenantId: UuidString;
+  delta: number;
+  addonAiRemainingBefore: number;
+  addonAiRemainingAfter: number;
+  ledgerEntryId: UuidString;
+  auditEventId: UuidString;
+}
+
+export interface AdminUnthrottleMemberRequest {
+  confirmKeyword: 'CONFIRM'; // 強制二次確認，嚴格大寫比對
+  reason: string; // 必填 5..200 字元
+}
+
+export interface AdminUnthrottleMemberResponse {
+  tenantId: UuidString;
+  previousThrottledUntil: IsoDateTimeString | null;
+  aiThrottledUntil: null;
+  auditEventId: UuidString;
+}

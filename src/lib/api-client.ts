@@ -10,7 +10,15 @@
  */
 
 import type {
+  AdminAdjustMemberQuotaRequest,
+  AdminAdjustMemberQuotaResponse,
   AdminFinopsOverviewResponse,
+  AdminMembersListResponse,
+  AdminMembersQueryParams,
+  AdminUnthrottleMemberRequest,
+  AdminUnthrottleMemberResponse,
+  AdminVerifyMemberEmailRequest,
+  AdminVerifyMemberEmailResponse,
   AiCopywritingRequest,
   AiCopywritingResponse,
   AiCsReplyRequest,
@@ -63,6 +71,8 @@ import type {
   ThrottleTenantResponse,
   UpdateAdminFinopsConfigRequest,
   UpdateAdminFinopsConfigResponse,
+  UpdateAdminMemberStatusRequest,
+  UpdateAdminMemberStatusResponse,
   UpdateCampaignRequest,
   UpdateOrderDiscrepancyRequest,
   UpdateOrderDiscrepancyResponse,
@@ -761,6 +771,79 @@ export const apiClient = {
     ): Promise<RequestResult<ThrottleTenantResponse>> {
       return rawRequest<ThrottleTenantResponse>(
         `/api/v1/admin/finops/tenants/${encodeURIComponent(tenantId)}/throttle`,
+        {
+          method: 'POST',
+          body,
+          auth: true,
+        },
+      );
+    },
+  },
+
+  // ---------------- Group I：SYS_ADMIN 會員狀態檢視與管理台 ----------------
+  adminMembers: {
+    list(params?: AdminMembersQueryParams): Promise<RequestResult<AdminMembersListResponse>> {
+      const search = new URLSearchParams();
+      if (params?.page !== undefined) search.set('page', String(params.page));
+      if (params?.pageSize !== undefined) search.set('pageSize', String(params.pageSize));
+      if (params?.q && params.q.trim().length > 0) search.set('q', params.q.trim());
+      if (params?.role && params.role !== 'ALL') search.set('role', params.role);
+      if (params?.planTier && params.planTier !== 'ALL') search.set('planTier', params.planTier);
+      if (params?.status && params.status !== 'ALL') search.set('status', params.status);
+      if (params?.emailVerified && params.emailVerified !== 'ALL') {
+        search.set('emailVerified', params.emailVerified);
+      }
+      const qs = search.toString();
+      return rawRequest<AdminMembersListResponse>(`/api/v1/admin/members${qs ? `?${qs}` : ''}`, {
+        method: 'GET',
+        auth: true,
+      });
+    },
+    updateStatus(
+      userId: string,
+      body: UpdateAdminMemberStatusRequest,
+    ): Promise<RequestResult<UpdateAdminMemberStatusResponse>> {
+      return rawRequest<UpdateAdminMemberStatusResponse>(
+        `/api/v1/admin/members/${encodeURIComponent(userId)}/status`,
+        {
+          method: 'PATCH',
+          body,
+          auth: true,
+        },
+      );
+    },
+    verifyEmail(
+      userId: string,
+      body: AdminVerifyMemberEmailRequest,
+    ): Promise<RequestResult<AdminVerifyMemberEmailResponse>> {
+      return rawRequest<AdminVerifyMemberEmailResponse>(
+        `/api/v1/admin/members/${encodeURIComponent(userId)}/verify-email`,
+        {
+          method: 'POST',
+          body,
+          auth: true,
+        },
+      );
+    },
+    adjustQuota(
+      tenantId: string,
+      body: AdminAdjustMemberQuotaRequest,
+    ): Promise<RequestResult<AdminAdjustMemberQuotaResponse>> {
+      return rawRequest<AdminAdjustMemberQuotaResponse>(
+        `/api/v1/admin/members/${encodeURIComponent(tenantId)}/quota`,
+        {
+          method: 'POST',
+          body,
+          auth: true,
+        },
+      );
+    },
+    unthrottle(
+      tenantId: string,
+      body: AdminUnthrottleMemberRequest,
+    ): Promise<RequestResult<AdminUnthrottleMemberResponse>> {
+      return rawRequest<AdminUnthrottleMemberResponse>(
+        `/api/v1/admin/members/${encodeURIComponent(tenantId)}/unthrottle`,
         {
           method: 'POST',
           body,
